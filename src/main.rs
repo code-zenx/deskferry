@@ -1,186 +1,58 @@
+#[cfg(target_os = "macos")]
+mod audio_mac;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod capture_wayland;
+mod cli;
 mod clipboard;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod clipboard_wayland;
+mod config;
+mod ctl;
+mod display;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod display_linux;
+#[cfg(windows)]
+mod display_windows;
+#[cfg(target_os = "macos")]
+mod display_mac;
+#[cfg(target_os = "macos")]
+mod h264;
 mod input;
 mod link;
 #[cfg(target_os = "macos")]
 mod arrange;
 #[cfg(target_os = "macos")]
 mod menubar;
+mod pair;
 mod proto;
 mod screens;
 mod status;
+mod view;
+#[cfg(target_os = "macos")]
+mod view_input_mac;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod view_linux;
+#[cfg(windows)]
+mod view_windows;
+#[cfg(target_os = "macos")]
+mod view_mac;
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
-use clap::{Parser, Subcommand, ValueEnum};
-use serde::{Deserialize, Serialize};
+#[cfg(target_os = "macos")]
+use anyhow::Context;
+use anyhow::{bail, Result};
+use clap::Parser;
 
-#[derive(Parser)]
-#[command(name = "glide", about = "Share one keyboard and mouse across machines")]
-struct Cli {
-    /// Config file (default: ~/.config/glide/config.toml)
-    #[arg(long, global = true)]
-    config: Option<PathBuf>,
-    #[command(subcommand)]
-    cmd: Option<Cmd>,
-}
-
-/// What a bare `glide` does: the menu bar app on macOS, the daemon elsewhere.
-fn default_command() -> Cmd {
-    #[cfg(target_os = "macos")]
-    {
-        Cmd::App
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Cmd::Run
-    }
-}
-
-#[derive(Subcommand)]
-enum Cmd {
-    /// Create the config and this machine's certificate
-    Init {
-        /// Name of this machine, as peers refer to it
-        #[arg(long)]
-        name: String,
-        /// `server` if this machine's keyboard and mouse drive the other one,
-        /// `client` if it is the one being driven
-        #[arg(long)]
-        role: Role,
-    },
-    /// Print this machine's certificate fingerprint
-    Fingerprint,
-    /// Connect to the configured peers and report latency
-    Run,
-    /// Print what the daemon is doing, for a status bar or a quick look
-    Status {
-        /// One JSON object per line, the shape waybar expects
-        #[arg(long)]
-        json: bool,
-        /// Keep printing, once a second
-        #[arg(long)]
-        watch: bool,
-        /// Print the app's letter instead of words, for a bar that draws it as
-        /// a badge in CSS
-        #[arg(long)]
-        icon: bool,
-    },
-    /// Run the daemon with a menu bar item: what the app bundle launches
-    #[cfg(target_os = "macos")]
-    App,
-    /// Draw the arrange window to a PNG, for looking at the design
-    #[cfg(target_os = "macos")]
-    Snapshot {
-        out: PathBuf,
-        /// Pretend the peer sits on this side
-        #[arg(long, default_value = "right")]
-        side: String,
-    },
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Config {
-    /// Name of this machine
-    pub name: String,
-    /// Which end of the link this machine is
-    pub role: Role,
-    /// Address to listen on
-    #[serde(default = "default_listen")]
-    pub listen: SocketAddr,
-    #[serde(default, rename = "peer")]
-    pub peers: Vec<Peer>,
-}
-
-/// Input flows one way, as it does in Barrier: the machine with the keyboard
-/// and mouse is the server, and the machine it drives is the client. Nothing
-/// types on a server, and a client's own screen edge only ever hands control
-/// back, so neither end can take the other over by surprise.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, ValueEnum)]
-#[serde(rename_all = "lowercase")]
-pub enum Role {
-    /// This machine's keyboard and mouse are the ones being shared.
-    Server,
-    /// This machine is driven by the server, and shares no input of its own.
-    Client,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Peer {
-    pub name: String,
-    /// Every address this peer may be reachable on: wired first, then wireless
-    pub addrs: Vec<SocketAddr>,
-    /// The peer's certificate fingerprint, from `glide fingerprint` on that machine
-    pub fingerprint: String,
-    /// Which edge of this screen the peer's screen sits on
-    pub position: Side,
-    /// Which of this machine's displays that edge belongs to, counting from 1
-    /// as the Arrange window labels them. Left out, the edge belongs to the
-    /// whole desktop, which is upstream lan-mouse's behaviour.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub display: Option<usize>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum Side {
-    Left,
-    Right,
-    Top,
-    Bottom,
-}
-
-impl Side {
-    /// If a peer sits above me, I sit below it. Both machines have to agree, or
-    /// the cursor goes out one edge and can only come back through another.
-    pub fn opposite(self) -> Side {
-        match self {
-            Side::Left => Side::Right,
-            Side::Right => Side::Left,
-            Side::Top => Side::Bottom,
-            Side::Bottom => Side::Top,
-        }
-    }
-}
-
-fn default_listen() -> SocketAddr {
-    "0.0.0.0:4242".parse().unwrap()
-}
-
-fn config_path(cli: &Cli) -> PathBuf {
-    cli.config.clone().unwrap_or_else(|| config_dir().join("config.toml"))
-}
-
-fn config_dir() -> PathBuf {
-    let home = std::env::var("HOME").expect("HOME is not set");
-    Path::new(&home).join(".config/glide")
-}
-
-/// Move a peer's screen to another edge and remember it. The menu bar calls
-/// this, so the arrangement survives a restart.
-pub fn set_position(path: &Path, side: Side, display: Option<usize>) -> Result<()> {
-    let mut config = load(path)?;
-    let peer = config.peers.first_mut().context("no peers to arrange")?;
-    peer.position = side;
-    peer.display = display;
-    std::fs::write(path, toml::to_string_pretty(&config)?)?;
-    Ok(())
-}
-
-/// Remember where a peer says it sits, leaving which display alone.
-pub fn set_peer_side(path: &Path, peer_name: &str, side: Side) -> Result<()> {
-    let mut config = load(path)?;
-    let peer = config
-        .peers
-        .iter_mut()
-        .find(|p| p.name == peer_name)
-        .with_context(|| format!("no peer named {peer_name}"))?;
-    peer.position = side;
-    std::fs::write(path, toml::to_string_pretty(&config)?)?;
-    Ok(())
-}
+use cli::{config_path, default_command, Cli, Cmd};
+#[cfg(target_os = "macos")]
+pub use config::arrange_peers;
+pub use config::{
+    add_peer, extend_target, forget_peer, set_enabled, set_extend, set_peer_addrs, set_peer_side, set_position,
+    update_peer, Config, Peer, Role, Side,
+};
+pub(crate) use config::{config_dir, default_listen, load};
 
 /// Everything except the user interface: the link, the input session and the
 /// clipboard watcher, run until something gives out.
@@ -190,43 +62,114 @@ fn daemon(
     identity: link::Identity,
     status: Arc<status::Status>,
     control: tokio::sync::mpsc::UnboundedReceiver<input::Control>,
+    control_tx: tokio::sync::mpsc::UnboundedSender<input::Control>,
 ) -> Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     // The Wayland capture backend spawns non-Send tasks, so the session has to
     // run inside a LocalSet.
     tokio::task::LocalSet::new().block_on(&runtime, async move {
-        let links = Arc::new(link::Links::default());
+        let server = config.role == Role::Server;
+        let links = Arc::new(link::Links::new(config.peers.clone(), server));
         let (to_session, from_links) = tokio::sync::mpsc::unbounded_channel();
         // Whether each peer is reachable, so the session only arms a screen
         // edge when there is a live link behind it.
         let (link_up, link_state) = tokio::sync::mpsc::unbounded_channel();
-        let peers = config.peers.iter().map(|p| p.name.clone()).collect();
-        tokio::spawn(clipboard::watch(links.clone(), peers));
+        tokio::spawn(clipboard::watch(links.clone()));
+        let me = server.then(|| pair::Me { name: config.name.clone(), port: config.listen.port(), fingerprint: identity.fingerprint() });
+        tokio::spawn(serve_ctl(control_tx.clone(), links.clone(), me));
+        let net = link::endpoint(&config, &identity, links.clone())?;
+        let (to_display, display_events) = tokio::sync::mpsc::unbounded_channel();
+        let (to_view, view_events) = tokio::sync::mpsc::unbounded_channel();
+        let (video_in, videos) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(route_media(videos, to_display.clone(), to_view.clone()));
+        #[cfg(target_os = "macos")]
+        tokio::spawn(display::host(
+            config.display.clone(),
+            config_path.clone(),
+            net.clone(),
+            extend_target(&config),
+            links.clone(),
+            status.clone(),
+            display_events,
+        ));
+        #[cfg(not(target_os = "macos"))]
+        tokio::spawn(display::show(links.clone(), status.clone(), display_events));
+        #[cfg(target_os = "macos")]
+        tokio::spawn(view::watch(net.clone(), links.clone(), control_tx.clone(), view_events));
+        #[cfg(not(target_os = "macos"))]
+        tokio::spawn(view::share(links.clone(), view_events));
+        tokio::spawn(link::leave_on_stop(net.endpoint.clone()));
         let network = tokio::spawn(link::run(
             config.clone(),
-            identity,
+            config_path.clone(),
+            net,
             links.clone(),
             status.clone(),
             to_session,
             link_up,
+            video_in,
+            control_tx,
         ));
         tokio::select! {
-            result = input::session(config, config_path, links, status, from_links, link_state, control) => result,
+            result = input::session(config, config_path, links, status, from_links, link_state, control, to_display, to_view) => result,
             result = network => result?,
-            _ = tokio::signal::ctrl_c() => Ok(()),
         }
     })
 }
 
-fn load(path: &Path) -> Result<Config> {
-    let text = std::fs::read_to_string(path).with_context(|| {
-        format!("no config at {}, run `glide init --name <name> --role <server|client>`", path.display())
-    })?;
-    // `role` is the one field with no default: guessing it wrong would either
-    // hand the other machine control of this one or share nothing at all.
-    toml::from_str(&text).with_context(|| {
-        format!("{}: role is \"server\" to share this machine's keyboard and mouse, \"client\" to be driven", path.display())
-    })
+/// The control socket a status bar or `glide ctl` steers the daemon through.
+/// The daemon runs on without it, so a failure is only logged.
+async fn serve_ctl(
+    ctl_control: tokio::sync::mpsc::UnboundedSender<input::Control>,
+    ctl_links: Arc<link::Links>,
+    me: Option<pair::Me>,
+) {
+    if let Err(e) = ctl::serve(ctl_control, ctl_links, me).await {
+        tracing::warn!("no control socket: {e}");
+    }
+}
+
+// Media connections a peer opens to us: an extended display's goes to
+// the display side, a View Screen one to the view side.
+async fn route_media(
+    mut videos: tokio::sync::mpsc::UnboundedReceiver<(String, quinn::Connection)>,
+    forward: tokio::sync::mpsc::UnboundedSender<display::Event>,
+    forward_view: tokio::sync::mpsc::UnboundedSender<view::Event>,
+) {
+    while let Some((peer, conn)) = videos.recv().await {
+        if link::is_view(&conn) {
+            let _ = forward_view.send(view::Event::Conn(peer, conn));
+        } else {
+            let _ = forward.send(display::Event::Video(peer, conn));
+        }
+    }
+}
+
+/// Every configured peer starts offline, or off if it is switched off here.
+fn mark_all(status: &status::Status, config: &Config) {
+    let server = config.role == Role::Server;
+    for peer in &config.peers {
+        status.offline(&peer.name);
+        if server && !peer.enabled {
+            status.set_peer(&peer.name, |p| p.mode = "off".into());
+        }
+    }
+    let extending = extend_target(config).map(|p| p.name).unwrap_or_default();
+    status.set(|s| s.extending = extending);
+}
+
+/// Windows scales a DPI-unaware process's view of the screen but hands its
+/// input hook real pixels. On a display at 150% the two disagree, and the
+/// edge the cursor is checked against is not the edge it crosses. Seeing real
+/// pixels everywhere keeps them the same.
+#[cfg(windows)]
+fn see_real_pixels() {
+    use windows::Win32::UI::HiDpi::{
+        SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
+    if let Err(e) = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) } {
+        tracing::debug!("cannot make the process DPI aware: {e}");
+    }
 }
 
 /// The app has no terminal to print to, so it keeps a log where a person can
@@ -260,89 +203,141 @@ fn main() -> Result<()> {
     start_logging(matches!(cmd, Cmd::App));
     #[cfg(not(target_os = "macos"))]
     start_logging(false);
+    #[cfg(windows)]
+    see_real_pixels();
+    // A panic in a background task otherwise goes to stderr, which the app
+    // does not have: the task just stops, and nothing says why.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!("panic: {info}");
+        default_hook(info);
+    }));
 
     match &cmd {
-        Cmd::Init { name, role } => {
-            if path.exists() {
-                bail!("{} already exists", path.display());
-            }
-            let identity = link::Identity::load_or_create(&config_dir())?;
-            let config =
-                Config { name: name.clone(), role: *role, listen: default_listen(), peers: vec![] };
-            std::fs::create_dir_all(path.parent().unwrap())?;
-            std::fs::write(&path, toml::to_string_pretty(&config)?)?;
-            println!("wrote {}", path.display());
-            println!("fingerprint: {}", identity.fingerprint());
-            println!("\nAdd the other machine to that file:\n");
-            println!("[[peer]]\nname = \"other\"\naddrs = [\"192.168.0.3:4242\"]\nposition = \"right\"\nfingerprint = \"<its fingerprint>\"");
-            if *role == Role::Client {
-                println!("\nThis machine is a client: it types what the server sends and shares");
-                println!("no keyboard or mouse of its own. `position` is only read on the server.");
-            }
-        }
+        Cmd::Init { name, role } => init(path, name, role)?,
         Cmd::Fingerprint => {
             println!("{}", link::Identity::load_or_create(&config_dir())?.fingerprint());
         }
-        Cmd::Run => {
-            let config = load(&path)?;
-            if config.peers.is_empty() {
-                bail!("no peers in {}", path.display());
-            }
-            let identity = link::Identity::load_or_create(&config_dir())?;
-            let status = Arc::new(status::Status::default());
-            status.offline(&config.peers[0].name);
-            let (_control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel();
-            daemon(config, path, identity, status, control_rx)?;
+        Cmd::Run => run(path)?,
+        Cmd::Ctl { words } => println!("{}", ctl::send(words)?),
+        Cmd::Invite => println!("{}", ctl::send(&["invite".to_string()])?),
+        Cmd::Join { token, name } => {
+            tokio::runtime::Runtime::new()?.block_on(pair::join(token, name.clone(), &path, &config_dir()))?;
         }
-        Cmd::Status { json, watch, icon } => loop {
-            let state = status::read();
-            println!("{}", if *json { state.json(*icon) } else { state.summary() });
-            if !watch {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_secs(1));
-        },
+        Cmd::Status { json, watch, icon } => print_status(json, watch, icon),
         #[cfg(target_os = "macos")]
-        Cmd::Snapshot { out, side } => {
-            let config = load(&path)?;
-            let peer = config.peers.first().context("no peers in the config")?;
-            let side = match side.as_str() {
-                "left" => Side::Left,
-                "top" => Side::Top,
-                "bottom" => Side::Bottom,
-                _ => Side::Right,
-            };
-            let mtm = objc2_foundation::MainThreadMarker::new().context("not the main thread")?;
-            // A stand-in for the peer's screens when the daemon is not running.
-            let theirs = vec![screens::Screen {
-                name: "HDMI-A-2".into(),
-                x: 0,
-                y: 0,
-                w: 1920,
-                h: 1080,
-            }];
-            arrange::snapshot(mtm, screens::local(), theirs, peer.name.clone(), side, peer.display, out)?;
-            println!("wrote {}", out.display());
-        }
+        Cmd::Snapshot { out, side } => snapshot(path, out, side)?,
         #[cfg(target_os = "macos")]
-        Cmd::App => {
-            let config = load(&path)?;
-            let peer = config.peers.first().context("no peers in the config")?;
-            let (position, name, display) = (peer.position, peer.name.clone(), peer.display);
-            let identity = link::Identity::load_or_create(&config_dir())?;
-            let status = Arc::new(status::Status::default());
-            status.offline(&name);
-            let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel();
-            let background = (config, path.clone(), identity, status.clone());
-            std::thread::spawn(move || {
-                let (config, config_path, identity, status) = background;
-                if let Err(e) = daemon(config, config_path, identity, status, control_rx) {
-                    tracing::error!("daemon stopped: {e}");
-                }
-            });
-            // AppKit owns the main thread from here.
-            menubar::run(status, control_tx, path, position, display, name)?;
-        }
+        Cmd::App => run_app(path)?,
     }
+    Ok(())
+}
+
+/// `glide init`: write a fresh config and make this machine's certificate.
+fn init(path: PathBuf, name: &str, role: &Role) -> Result<()> {
+    if path.exists() {
+        bail!("{} already exists", path.display());
+    }
+    let identity = link::Identity::load_or_create(&config_dir())?;
+    let config =
+        Config {
+            name: name.to_string(),
+            role: *role,
+            listen: default_listen(),
+            display: display::Settings::default(),
+            peers: vec![],
+        };
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    std::fs::write(&path, toml::to_string_pretty(&config)?)?;
+    println!("wrote {}", path.display());
+    println!("fingerprint: {}", identity.fingerprint());
+    println!("\nAdd the other machine to that file:\n");
+    println!("[[peer]]\nname = \"other\"\naddrs = [\"192.168.0.3:4242\"]\nposition = \"right\"\nfingerprint = \"<its fingerprint>\"");
+    if *role == Role::Client {
+        println!("\nThis machine is a client: it types what the server sends and shares");
+        println!("no keyboard or mouse of its own. `position` is only read on the server.");
+    }
+    Ok(())
+}
+
+/// `glide run`: the daemon on its own, without the menu bar.
+fn run(path: PathBuf) -> Result<()> {
+    let config = load(&path)?;
+    if config.peers.is_empty() && config.role == Role::Client {
+        bail!("no server in {}: pair with one using the `glide join …` command its invite prints", path.display());
+    }
+    let identity = link::Identity::load_or_create(&config_dir())?;
+    let status = Arc::new(status::Status::default());
+    mark_all(&status, &config);
+    let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel();
+    daemon(config, path, identity, status, control_rx, control_tx)?;
+    Ok(())
+}
+
+/// `glide status`: print what the daemon is doing, once or on every change.
+fn print_status(json: &bool, watch: &bool, icon: &bool) {
+    let mut last = String::new();
+    loop {
+        let state = status::read();
+        let line = if *json { state.json(*icon) } else { state.summary() };
+        if line != last {
+            println!("{line}");
+            last = line;
+        }
+        if !watch {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// `glide snapshot`: draw the arrange window to a PNG.
+#[cfg(target_os = "macos")]
+fn snapshot(path: PathBuf, out: &Path, side: &str) -> Result<()> {
+    let config = load(&path)?;
+    anyhow::ensure!(!config.peers.is_empty(), "no peers in the config");
+    let side = match side {
+        "left" => Side::Left,
+        "top" => Side::Top,
+        "bottom" => Side::Bottom,
+        _ => Side::Right,
+    };
+    let mtm = objc2_foundation::MainThreadMarker::new().context("not the main thread")?;
+    // Stand-ins for the peers' screens when the daemon is not running;
+    // `side` moves the first peer, the rest sit where the config says.
+    let peers = config
+        .peers
+        .iter()
+        .filter(|p| p.enabled)
+        .enumerate()
+        .map(|(i, p)| {
+            let theirs = vec![screens::Screen { name: "HDMI-A-1".into(), x: 0, y: 0, w: 1920, h: 1080 }];
+            arrange::PeerView::new(p.name.clone(), theirs, if i == 0 { side } else { p.position }, p.display)
+        })
+        .collect();
+    arrange::snapshot(mtm, screens::local(), peers, out)?;
+    println!("wrote {}", out.display());
+    Ok(())
+}
+
+/// `glide app`: the daemon on a thread of its own, the menu bar on the main
+/// thread.
+#[cfg(target_os = "macos")]
+fn run_app(path: PathBuf) -> Result<()> {
+    let config = load(&path)?;
+    let identity = link::Identity::load_or_create(&config_dir())?;
+    let me = pair::Me { name: config.name.clone(), port: config.listen.port(), fingerprint: identity.fingerprint() };
+    let status = Arc::new(status::Status::default());
+    mark_all(&status, &config);
+    let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel();
+    let background = (config, path.clone(), identity, status.clone(), control_tx.clone());
+    std::thread::spawn(move || {
+        let (config, config_path, identity, status, control_tx) = background;
+        if let Err(e) = daemon(config, config_path, identity, status, control_rx, control_tx) {
+            tracing::error!("daemon stopped: {e}");
+        }
+    });
+    // AppKit owns the main thread from here.
+    menubar::run(status, control_tx, path, me)?;
     Ok(())
 }

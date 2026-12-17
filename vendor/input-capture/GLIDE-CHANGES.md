@@ -1,6 +1,6 @@
 # What glide changed in this crate
 
-Vendored from `input-capture` 0.4.0 (GPL-3.0, from lan-mouse). Two changes:
+Vendored from `input-capture` 0.4.0 (GPL-3.0, from lan-mouse). Six changes:
 
 ## A capture barrier can belong to a single display
 
@@ -50,3 +50,51 @@ Changed, macOS only:
   thread and leave the cursor hidden.
 - The display-reconfiguration callback, which runs on the same run loop, uses
   `try_send` for the same reason.
+
+## Input can move without the cursor reaching an edge
+
+The barrier was the only way to start capturing. On macOS, pressing and letting
+go of Ctrl+Option+Cmd now starts capture through the first armed barrier and
+leaves the cursor where it is (`toggle_chord` in `macos.rs`). The same chord while
+capturing sends a new `CaptureEvent::Toggle`, and the session gives input back.
+It fires on key up, so whichever machine has the keyboard sees each modifier
+released, and Shift pressed with the chord cancels it. Nothing armed, nothing
+happens. `ProducerEvent::Release` also clears `modifier_state`,
+which went stale when keys were let go after a release.
+
+## X11 watches an edge instead of capturing
+
+Upstream's X11 backend was a stub that refused to start. A glide client only
+needs to know when the cursor the server drives reaches the edge leading back,
+so `x11.rs` polls `XQueryPointer` at 100 Hz and reports `Begin` once per arrival
+at an armed edge of the root window. `release()` steps the cursor 2 px back off
+that edge so the next push counts again. It grabs nothing, so it is no use on
+an X11 server. Added for `nullbyte` (Kali, Xfce).
+
+## Backend start-up time limit (2026-11-22)
+
+`create()` gives each backend `BACKEND_PATIENCE` (5 s) to start. Hyprland has no
+InputCapture portal, and the libei backend's portal request is never answered
+there, so without a limit the first backend hung glide's input session forever
+on anorak (no input, no `Caps`). Now it falls through to layer-shell.
+
+## The macOS key map is public
+
+`linux_key(mac)` (re-exported from `lib.rs`, macOS only) is the tap's own
+macOS→Linux key-code lookup, which `map_key` now calls. View Screen's window
+reads keys from AppKit rather than through the tap, and uses it so both paths
+type the same keys on the device.
+
+## The Windows input hook never waits either
+
+The same hazard exists on Windows. `WH_MOUSE_LL` and `WH_KEYBOARD_LL` hooks
+sit in the input path of every application, just as the macOS tap does.
+Upstream announced a crossing with `blocking_send(...).unwrap()` into a
+10-slot channel.
+
+Changed, Windows only:
+
+- The event channel holds 1024.
+- The crossing (`CaptureEvent::Begin`) is sent with `try_send`. If the channel
+  is full, the hook gives up the grab and the cursor stays on this machine.
+  It neither blocks the desktop's input nor panics the hook thread.
