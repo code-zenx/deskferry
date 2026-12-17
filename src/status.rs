@@ -302,8 +302,16 @@ fn escape(text: &str) -> String {
 }
 
 pub fn path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_default();
-    PathBuf::from(home).join(".cache/glide/status")
+    #[cfg(windows)]
+    {
+        let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+        PathBuf::from(local).join("glide").join("status")
+    }
+    #[cfg(not(windows))]
+    {
+        let home = std::env::var("HOME").unwrap_or_default();
+        PathBuf::from(home).join(".cache/glide/status")
+    }
 }
 
 /// What the daemon last wrote. A missing file means nothing is running.

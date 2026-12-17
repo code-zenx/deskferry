@@ -1,4 +1,4 @@
-# Push a tag like v0.1.0 to build the Mac app and Linux binary and publish them.
+# Push a tag like v0.1.0 to build the Mac app and the Linux and Windows binaries and publish them.
 name: Release
 
 on:
@@ -31,3 +31,15 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: glide-linux-x86_64.tar.gz
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - run: Compress-Archive -Path target/release/glide.exe -DestinationPath glide-windows-x86_64.zip
+        shell: pwsh
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: glide-windows-x86_64.zip

@@ -1,16 +1,18 @@
 #[cfg(target_os = "macos")]
 mod audio_mac;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 mod capture_wayland;
 mod cli;
 mod clipboard;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 mod clipboard_wayland;
 mod config;
 mod ctl;
 mod display;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 mod display_linux;
+#[cfg(windows)]
+mod display_windows;
 #[cfg(target_os = "macos")]
 mod display_mac;
 #[cfg(target_os = "macos")]
@@ -28,8 +30,10 @@ mod status;
 mod view;
 #[cfg(target_os = "macos")]
 mod view_input_mac;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 mod view_linux;
+#[cfg(windows)]
+mod view_windows;
 #[cfg(target_os = "macos")]
 mod view_mac;
 
@@ -154,6 +158,20 @@ fn mark_all(status: &status::Status, config: &Config) {
     status.set(|s| s.extending = extending);
 }
 
+/// Windows scales a DPI-unaware process's view of the screen but hands its
+/// input hook real pixels. On a display at 150% the two disagree, and the
+/// edge the cursor is checked against is not the edge it crosses. Seeing real
+/// pixels everywhere keeps them the same.
+#[cfg(windows)]
+fn see_real_pixels() {
+    use windows::Win32::UI::HiDpi::{
+        SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
+    if let Err(e) = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) } {
+        tracing::debug!("cannot make the process DPI aware: {e}");
+    }
+}
+
 /// The app has no terminal to print to, so it keeps a log where a person can
 /// actually find it. Everything else logs to stderr.
 fn start_logging(to_file: bool) {
@@ -185,6 +203,8 @@ fn main() -> Result<()> {
     start_logging(matches!(cmd, Cmd::App));
     #[cfg(not(target_os = "macos"))]
     start_logging(false);
+    #[cfg(windows)]
+    see_real_pixels();
     // A panic in a background task otherwise goes to stderr, which the app
     // does not have: the task just stops, and nothing says why.
     let default_hook = std::panic::take_hook();

@@ -11,9 +11,17 @@ use crate::proto::Msg;
 use crate::{display, view, Side};
 
 /// Whether this machine can show a server's extended display: the receiving
-/// end drives Hyprland, so an X11 desktop cannot.
+/// end drives Hyprland, so an X11 desktop cannot. Windows can when GStreamer
+/// and a hardware HEVC decoder are installed.
 fn can_extend_here() -> bool {
-    cfg!(not(target_os = "macos")) && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+    #[cfg(windows)]
+    {
+        crate::display_windows::can_show()
+    }
+    #[cfg(not(windows))]
+    {
+        cfg!(not(target_os = "macos")) && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+    }
 }
 
 impl Session {
@@ -122,7 +130,7 @@ impl Session {
             warn!(%peer, "input arrived but this machine cannot type");
             return;
         };
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(unix, not(target_os = "macos")))]
         let event = stamp_now(event);
         if let Err(e) = emulation.consume(event, handle).await {
             warn!(%peer, "cannot emulate: {e}");
@@ -171,7 +179,7 @@ impl Session {
 /// looks older than the dialog (its guard against accidental clicks), so Edge's
 /// "Add extension" button never worked through glide. Wayland times are
 /// `CLOCK_MONOTONIC` in milliseconds, wrapping at `u32`.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn stamp_now(mut event: Event) -> Event {
     use input_event::{KeyboardEvent, PointerEvent};
     let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
@@ -195,7 +203,7 @@ mod tests {
     use super::*;
     use crate::input::tests::devices;
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn arriving_events_get_a_real_time() {
         use input_event::PointerEvent;

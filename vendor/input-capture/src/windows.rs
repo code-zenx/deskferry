@@ -43,7 +43,10 @@ impl Capture for WindowsInputCapture {
 
 impl WindowsInputCapture {
     pub(crate) fn new() -> Self {
-        let (event_tx, event_rx) = channel(10);
+        // glide: room for about a second of pointer motion. The hook sends
+        // with try_send, so a short channel drops events the moment the
+        // consumer is a little late.
+        let (event_tx, event_rx) = channel(1024);
         let event_thread = EventThread::new(event_tx);
         Self {
             event_thread,

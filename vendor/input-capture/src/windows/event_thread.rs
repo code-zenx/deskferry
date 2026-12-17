@@ -98,10 +98,6 @@ enum ClientUpdate {
     Destroy(Position),
 }
 
-fn blocking_send_event(pos: Position, event: CaptureEvent) {
-    EVENT_TX.with_borrow_mut(|tx| tx.as_mut().unwrap().blocking_send((pos, event)).unwrap())
-}
-
 fn try_send_event(
     pos: Position,
     event: CaptureEvent,
@@ -298,8 +294,15 @@ fn check_client_activation(wparam: WPARAM, lparam: LPARAM) -> bool {
 
     /* notify main thread */
     log::debug!("ENTERED @ {prev_pos:?} -> {curr_pos:?}");
-    let active = ACTIVE_CLIENT.get().expect("active client");
-    blocking_send_event(active, CaptureEvent::Begin);
+    // glide: this runs inside a low-level hook, which sits in the input path
+    // of every application. Waiting here freezes the whole desktop's mouse
+    // and keyboard, and a panic here kills the hook thread with the cursor
+    // grabbed. If the consumer cannot take the handover, stay local instead.
+    if let Err(e) = try_send_event(pos, CaptureEvent::Begin) {
+        log::warn!("cannot hand over the cursor, keeping it here: {e}");
+        ACTIVE_CLIENT.take();
+        return false;
+    }
 
     ret
 }
