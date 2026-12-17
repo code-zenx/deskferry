@@ -140,7 +140,7 @@ impl Player {
         let description = format!(
             "appsrc name=src is-live=true format=time do-timestamp=true \
                caps=video/x-h265,stream-format=byte-stream,alignment=au \
-             ! h265parse ! {DECODER} ! {SINK} sync=false fullscreen=true"
+             ! h265parse ! {DECODER} ! {SINK} sync=false fullscreen-toggle-mode=property fullscreen=true"
         );
         let pipeline = gst::parse::launch(&description)?
             .downcast::<gst::Pipeline>()
@@ -152,6 +152,7 @@ impl Player {
             .map_err(|_| anyhow::anyhow!("not an appsrc"))?;
         watch(&pipeline);
         pipeline.set_state(gst::State::Playing)?;
+        bring_forward();
         Ok(Self { pipeline, src })
     }
 
@@ -159,6 +160,75 @@ impl Player {
         if let Err(e) = self.src.push_buffer(gst::Buffer::from_mut_slice(frame)) {
             tracing::debug!("decoder refused a frame: {e}");
         }
+    }
+}
+
+/// The sink's window title, how its window is found in this process.
+const SINK_WINDOW: &str = "Direct3D11 renderer";
+
+/// Make the sink's window seen, and above everything else.
+///
+/// The sink opens its own window, and Windows applies the way glide itself
+/// was started to the first window a process shows: started hidden (as a
+/// background daemon usually is), the display's window would stay hidden
+/// too. So for its first few seconds the window is shown again whenever it is
+/// found hidden, and kept on top so another program cannot cover the display.
+fn bring_forward() {
+    std::thread::spawn(|| {
+        for _ in 0..50 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            for window in sink_windows() {
+                show(window);
+            }
+        }
+    });
+}
+
+/// This process's sink windows, as raw handles (an `HWND` cannot cross threads).
+fn sink_windows() -> Vec<isize> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, GetWindowThreadProcessId};
+
+    unsafe extern "system" fn each(window: HWND, found: LPARAM) -> BOOL {
+        // SAFETY: `found` is the Vec passed to EnumWindows below, alive for
+        // the whole call; the window calls only read.
+        unsafe {
+            let mut pid = 0;
+            GetWindowThreadProcessId(window, Some(&mut pid));
+            if pid == GetCurrentProcessId() {
+                let mut title = [0u16; 64];
+                let n = GetWindowTextW(window, &mut title).max(0) as usize;
+                if String::from_utf16_lossy(&title[..n]) == SINK_WINDOW {
+                    (*(found.0 as *mut Vec<isize>)).push(window.0 as isize);
+                }
+            }
+        }
+        true.into()
+    }
+
+    let mut found: Vec<isize> = Vec::new();
+    // SAFETY: the callback only uses `found` while EnumWindows runs.
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut found as *mut Vec<isize> as isize)) };
+    found
+}
+
+fn show(window: isize) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_SHOWWINDOW, SW_SHOW,
+    };
+
+    let window = HWND(window as *mut _);
+    // SAFETY: plain window calls; a handle that has closed since is refused.
+    unsafe {
+        if !IsWindowVisible(window).as_bool() {
+            let _ = ShowWindow(window, SW_SHOW);
+            let _ = SetForegroundWindow(window);
+        }
+        let _ = SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     }
 }
 
