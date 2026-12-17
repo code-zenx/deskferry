@@ -103,8 +103,18 @@ pub(crate) fn default_listen() -> SocketAddr {
 }
 
 pub(crate) fn config_dir() -> PathBuf {
-    let home = std::env::var("HOME").expect("HOME is not set");
-    Path::new(&home).join(".config/glide")
+    // Windows keeps per-user settings under %APPDATA%; there is no $HOME to
+    // speak of.
+    #[cfg(windows)]
+    {
+        let appdata = std::env::var("APPDATA").expect("APPDATA is not set");
+        Path::new(&appdata).join("glide")
+    }
+    #[cfg(not(windows))]
+    {
+        let home = std::env::var("HOME").expect("HOME is not set");
+        Path::new(&home).join(".config/glide")
+    }
 }
 
 /// Move a peer's screen to another edge and remember it. The menu bar calls

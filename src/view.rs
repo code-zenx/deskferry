@@ -25,6 +25,12 @@ use tracing::{info, warn};
 
 use crate::link::Links;
 use crate::proto::Msg;
+// The sending end's screen, encoder and sound, by platform. Everything else
+// about sharing is the same on both.
+#[cfg(all(unix, not(target_os = "macos")))]
+use crate::view_linux as backend;
+#[cfg(windows)]
+use crate::view_windows as backend;
 
 const VIDEO: u8 = b'v';
 /// Sound as raw 16-bit stereo PCM at 48 kHz.
@@ -46,7 +52,7 @@ pub enum Event {
     Conn(String, Connection),
 }
 
-/// Whether this machine can send its screen. Only a Linux client can.
+/// Whether this machine can send its screen. Only a Linux or Windows client can.
 pub fn can_share() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -54,7 +60,7 @@ pub fn can_share() -> bool {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        crate::view_linux::can_capture()
+        backend::can_capture()
     }
 }
 
@@ -215,8 +221,8 @@ impl Watching {
 #[cfg(not(target_os = "macos"))]
 struct Sharing {
     tasks: [tokio::task::JoinHandle<()>; 2],
-    _video: crate::view_linux::Encoder,
-    _sound: Option<crate::view_linux::Sound>,
+    _video: backend::Encoder,
+    _sound: Option<backend::Sound>,
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -229,7 +235,7 @@ impl Drop for Sharing {
 /// The peer's side: sends this machine's screen and sound when asked.
 #[cfg(not(target_os = "macos"))]
 pub async fn share(links: Arc<Links>, mut events: UnboundedReceiver<Event>) {
-    use crate::view_linux::Screen;
+    use backend::Screen;
 
     let mut screen: Option<Screen> = None;
     let mut sharing: Option<Sharing> = None;
@@ -239,6 +245,8 @@ pub async fn share(links: Arc<Links>, mut events: UnboundedReceiver<Event>) {
                 // The old one goes first: it may hold the headless monitor
                 // and the null sink the new one is about to make.
                 sharing = None;
+                // Only Linux's screen has something to undo when dropped.
+                #[cfg_attr(windows, allow(clippy::drop_non_drop))]
                 drop(screen.take());
                 let prepared = tokio::task::spawn_blocking(Screen::prepare)
                     .await
@@ -282,8 +290,8 @@ pub async fn share(links: Arc<Links>, mut events: UnboundedReceiver<Event>) {
 const SOUND_QUEUE: usize = 8;
 
 #[cfg(not(target_os = "macos"))]
-fn start(screen: &crate::view_linux::Screen, conn: Connection) -> Result<Sharing> {
-    use crate::view_linux::{Encoder, Sound};
+fn start(screen: &backend::Screen, conn: Connection) -> Result<Sharing> {
+    use backend::{Encoder, Sound};
 
     conn.set_send_window(crate::link::VIDEO_SEND_WINDOW);
     let slot = Arc::new(crate::display::Slot::default());

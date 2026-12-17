@@ -32,7 +32,7 @@ toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 # Reads and writes the clipboard by MIME type, so an image crosses as the bytes
 # it already is instead of a decoded bitmap.
 wl-clipboard-rs = "0.9"
@@ -44,6 +44,32 @@ gstreamer-app = "0.25"
 # to what input-emulation already pulls in, so nothing new is fetched.
 wayland-client = "=0.31.15"
 wayland-protocols-wlr = { version = "=0.3.12", features = ["client"] }
+
+
+[target.'cfg(windows)'.dependencies]
+# All four are already in the tree through arboard, input-capture and rustls;
+# naming them here only lets glide reach the parts it needs.
+# The invite secret: the system's random generator, there being no /dev/urandom.
+ring = "0.17"
+# Reads the registered "PNG" clipboard format as raw bytes, the Windows
+# counterpart of asking Wayland for image/png.
+clipboard-win = "5"
+# Re-encodes a bitmap-only clipboard (Print Screen) as PNG, and decodes a
+# peer's image so Windows can offer it as a bitmap too.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_HiDpi",
+] }
+# Extended display and View Screen, as on Linux. Optional at run time: the
+# DLLs are delay-loaded (build.rs), so glide runs without GStreamer installed.
+gstreamer = "0.25"
+gstreamer-app = "0.25"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

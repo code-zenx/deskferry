@@ -8,7 +8,10 @@ use quinn::Connection;
 use tracing::{info, warn};
 
 use super::{recv_frames, Event};
+#[cfg(all(unix, not(target_os = "macos")))]
 use crate::display_linux::{Player, Screen};
+#[cfg(windows)]
+use crate::display_windows::{Player, Screen};
 use crate::proto::{Msg, Show};
 
 /// The client's side: shows whatever the server streams, where it is told to.
