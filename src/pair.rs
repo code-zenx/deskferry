@@ -88,7 +88,12 @@ impl Token {
 /// on the new machine.
 pub fn invite(me: &Me) -> Result<String> {
     let mut secret = [0u8; 16];
+    #[cfg(unix)]
     std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut secret)?;
+    // No /dev/urandom on Windows: ring asks the system's own generator.
+    #[cfg(windows)]
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut secret)
+        .map_err(|_| anyhow::anyhow!("no secure random numbers on this machine"))?;
     let addrs: Vec<SocketAddr> = local_ipv4s().into_iter().map(|ip| SocketAddr::new(ip.into(), me.port)).collect();
     ensure!(!addrs.is_empty(), "this machine has no network address to invite to");
     *INVITE.lock().unwrap() = Some(Invite { secret, expires: Instant::now() + LIFETIME });
@@ -257,6 +262,13 @@ async fn pair_with(token: &str, name: Option<String>, config_path: &Path, config
 }
 
 /// A running client daemon reads its config only at start.
+#[cfg(windows)]
+fn restart_service() {
+    println!("Start glide to connect: `glide run` (restart it if it is already running).");
+}
+
+/// A running client daemon reads its config only at start.
+#[cfg(not(windows))]
 fn restart_service() {
     use std::process::Command;
     let active = Command::new("systemctl").args(["--user", "is-active", "--quiet", "glide.service"]).status();
@@ -281,7 +293,60 @@ fn hostname() -> String {
 }
 
 /// Every IPv4 address this machine has, LAN first, Tailscale's 100.64/10 and
+/// the like after. Windows has no getifaddrs; its adapter list says the same.
+#[cfg(windows)]
+fn local_ipv4s() -> Vec<Ipv4Addr> {
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
+        IP_ADAPTER_ADDRESSES_LH, IF_TYPE_SOFTWARE_LOOPBACK,
+    };
+    use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+
+    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    // Ask with a buffer the usual size; Windows says how big when it is not.
+    let mut size: u32 = 16 * 1024;
+    let mut buf: Vec<u64> = Vec::new();
+    for _ in 0..3 {
+        buf = vec![0u64; (size as usize).div_ceil(8)];
+        let first = buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH;
+        // SAFETY: `first` points at `size` writable bytes, 8-byte aligned.
+        let ret = unsafe { GetAdaptersAddresses(AF_INET.0 as u32, flags, None, Some(first), &mut size) };
+        match ret {
+            0 => break,
+            111 => continue, // ERROR_BUFFER_OVERFLOW: `size` now says how much
+            _ => return Vec::new(),
+        }
+    }
+    let mut out = Vec::new();
+    let mut adapter = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+    // SAFETY: a linked list inside `buf`, which outlives the walk.
+    unsafe {
+        while let Some(a) = adapter.as_ref() {
+            if a.OperStatus == IfOperStatusUp && a.IfType != IF_TYPE_SOFTWARE_LOOPBACK {
+                let mut unicast = a.FirstUnicastAddress;
+                while let Some(u) = unicast.as_ref() {
+                    let sockaddr = u.Address.lpSockaddr;
+                    if !sockaddr.is_null() && (*sockaddr).sa_family == AF_INET {
+                        let sin = &*(sockaddr as *const SOCKADDR_IN);
+                        let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.S_un.S_addr));
+                        if !ip.is_link_local() && !ip.is_loopback() && !out.contains(&ip) {
+                            out.push(ip);
+                        }
+                    }
+                    unicast = u.Next;
+                }
+            }
+            adapter = a.Next;
+        }
+    }
+    out.sort_by_key(|ip| !ip.is_private());
+    out
+}
+
+/// Every IPv4 address this machine has, LAN first, Tailscale's 100.64/10 and
 /// the like after. ponytail: no IPv6; add it when a peer has only that.
+#[cfg(not(windows))]
 fn local_ipv4s() -> Vec<Ipv4Addr> {
     let mut out = Vec::new();
     // SAFETY: getifaddrs hands back a list we only read, then free once.

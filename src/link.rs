@@ -169,7 +169,7 @@ pub async fn leave_on_stop(endpoint: Endpoint) {
 /// The Mac app keeps SIGTERM's default: caught, it would leave the menu bar
 /// running with no daemon behind it.
 async fn stopped() {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}

@@ -114,8 +114,11 @@ pub async fn watch(links: Arc<Links>) {
 struct Changes {
     #[cfg(target_os = "macos")]
     count: isize,
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     flag: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Windows bumps a sequence number on every change, like macOS's count.
+    #[cfg(windows)]
+    seq: Option<u32>,
 }
 
 impl Changes {
@@ -130,7 +133,7 @@ impl Changes {
         std::mem::replace(&mut self.count, count) != count
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     fn new() -> Self {
         let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let watching = !x11() && crate::clipboard_wayland::watch(flag.clone())
@@ -139,9 +142,22 @@ impl Changes {
         Self { flag: watching.then_some(flag) }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     fn take(&mut self) -> bool {
         self.flag.as_ref().is_none_or(|flag| flag.swap(false, std::sync::atomic::Ordering::Relaxed))
+    }
+
+    #[cfg(windows)]
+    fn new() -> Self {
+        Self { seq: clipboard_win::seq_num().map(|n| n.get()) }
+    }
+
+    /// No number (the call can fail without access to the window station)
+    /// means no signal, so then it is always yes.
+    #[cfg(windows)]
+    fn take(&mut self) -> bool {
+        let seq = clipboard_win::seq_num().map(|n| n.get());
+        seq.is_none() || std::mem::replace(&mut self.seq, seq) != seq
     }
 }
 
@@ -164,7 +180,7 @@ fn read_text() -> Option<Clip> {
 fn write_text(text: String) {
     // arboard's X11 clipboard dies with the process' last handle unless a
     // clipboard manager takes it over; xclip keeps serving on its own.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     if x11() {
         return serve("xclip", &["-selection", "clipboard", "-i"], text.as_bytes());
     }
@@ -226,14 +242,14 @@ fn uti_for(mime: &str) -> &'static str {
 }
 
 /// No Wayland means X11 (nullbyte's Xfce), where xclip does the clipboard.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn x11() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_none()
 }
 
 /// Wayland offers the clipboard by MIME type directly, so the bytes come
 /// across as they are.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn read_image() -> Option<Clip> {
     use std::io::Read;
     use wl_clipboard_rs::paste::{get_contents, ClipboardType, MimeType, Seat};
@@ -268,7 +284,7 @@ fn read_image() -> Option<Clip> {
 /// so tiny screenshots crossed and real ones arrived as an empty clipboard.
 /// `wl-copy` serves each paste on its own and shrugs off a failed one. It forks
 /// into the background and stays until something else is copied.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn write_image(mime: &str, bytes: Vec<u8>) {
     if x11() {
         serve("xclip", &["-selection", "clipboard", "-t", mime, "-i"], &bytes);
@@ -278,7 +294,7 @@ fn write_image(mime: &str, bytes: Vec<u8>) {
 }
 
 /// X11 lists what the clipboard holds under the TARGETS target.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn read_image_x11() -> Option<Clip> {
     let xclip = |target: &str| {
         std::process::Command::new("xclip").args(["-selection", "clipboard", "-t", target, "-o"]).output().ok()
@@ -293,7 +309,7 @@ fn read_image_x11() -> Option<Clip> {
 }
 
 /// Pipe the bytes to a clipboard tool that forks and keeps serving them.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn serve(program: &str, args: &[&str], bytes: &[u8]) {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -320,6 +336,113 @@ fn serve(program: &str, args: &[&str], bytes: &[u8]) {
     }
 }
 
+/// Windows names clipboard formats rather than typing them. These are the
+/// names browsers, Office and the Snipping Tool keep the original bytes under.
+#[cfg(windows)]
+fn format_for(mime: &str) -> &'static str {
+    match mime {
+        "image/jpeg" => "JFIF",
+        "image/gif" => "GIF",
+        _ => "PNG",
+    }
+}
+
+/// The original bytes when a program left them, so a screenshot crosses as
+/// the PNG it already is. Otherwise the bitmap every Windows image has.
+#[cfg(windows)]
+fn read_image() -> Option<Clip> {
+    use clipboard_win::{formats, get_clipboard, register_format};
+
+    for mime in IMAGE_TYPES {
+        let Some(id) = register_format(format_for(mime)) else { continue };
+        let Ok(bytes) = get_clipboard::<Vec<u8>, _>(formats::RawData(id.get())) else { continue };
+        if bytes.is_empty() {
+            continue;
+        }
+        if too_big(mime, bytes.len()) {
+            return None;
+        }
+        return Some(Clip::Image { mime: mime.to_string(), bytes });
+    }
+    read_bitmap()
+}
+
+/// Print Screen and older programs leave only a bitmap, which has to become a
+/// PNG to travel. The watcher only reads after a change, so this runs once
+/// per copy rather than every second.
+#[cfg(windows)]
+fn read_bitmap() -> Option<Clip> {
+    use image::ImageEncoder;
+
+    let image = arboard::Clipboard::new().and_then(|mut c| c.get_image()).ok()?;
+    let mut bytes = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut bytes)
+        .write_image(&image.bytes, image.width as u32, image.height as u32, image::ExtendedColorType::Rgba8)
+        .inspect_err(|e| debug!("cannot encode the clipboard bitmap: {e}"))
+        .ok()?;
+    if too_big("image/png", bytes.len()) {
+        return None;
+    }
+    Some(Clip::Image { mime: "image/png".into(), bytes })
+}
+
+/// The bytes go on under their own name, untouched, so reading them back finds
+/// exactly what arrived and the watcher does not send it straight back. A
+/// bitmap goes on beside them for programs that know nothing else, like Paint.
+#[cfg(windows)]
+fn write_image(mime: &str, bytes: Vec<u8>) {
+    use clipboard_win::{formats, raw, register_format, Clipboard};
+
+    // Decode before opening: the clipboard is shared by every program and
+    // should be held for as short a time as possible.
+    let dib = dib_of(&bytes);
+    let Ok(_open) = Clipboard::new_attempts(10) else {
+        debug!("cannot open the clipboard for {mime}");
+        return;
+    };
+    if let Err(e) = raw::empty() {
+        debug!("cannot clear the clipboard: {e}");
+        return;
+    }
+    if let Some(id) = register_format(format_for(mime)) {
+        if let Err(e) = raw::set_without_clear(id.get(), &bytes) {
+            debug!("cannot put {mime} on the clipboard: {e}");
+        }
+    }
+    match dib {
+        Some(dib) => {
+            if let Err(e) = raw::set_without_clear(formats::CF_DIB, &dib) {
+                debug!("cannot put a bitmap of {mime} on the clipboard: {e}");
+            }
+        }
+        None => debug!("cannot decode {mime}, only programs that read it directly can paste it"),
+    }
+}
+
+/// An image as a `CF_DIB`: a `BITMAPINFOHEADER` then 32-bit BGRA rows, bottom
+/// row first. Bottom-up is the layout every reader of the format handles.
+#[cfg(windows)]
+fn dib_of(bytes: &[u8]) -> Option<Vec<u8>> {
+    let rgba = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let (w, h) = rgba.dimensions();
+    let pixels = (w as usize) * (h as usize) * 4;
+    let mut out = Vec::with_capacity(40 + pixels);
+    out.extend_from_slice(&40u32.to_le_bytes()); // header size
+    out.extend_from_slice(&(w as i32).to_le_bytes());
+    out.extend_from_slice(&(h as i32).to_le_bytes()); // positive: bottom-up
+    out.extend_from_slice(&1u16.to_le_bytes()); // planes
+    out.extend_from_slice(&32u16.to_le_bytes()); // bits per pixel
+    out.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB, uncompressed
+    out.extend_from_slice(&(pixels as u32).to_le_bytes());
+    out.extend_from_slice(&[0; 16]); // resolution and palette: unused
+    for row in rgba.rows().rev() {
+        for p in row {
+            out.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,5 +465,26 @@ mod tests {
     fn oversized_images_are_refused() {
         assert!(too_big("image/png", MAX_IMAGE + 1));
         assert!(!too_big("image/png", MAX_IMAGE));
+    }
+
+    /// A 2×1 PNG, red then blue, must become a bitmap Windows can read: the
+    /// right header, BGRA order, and one row of two pixels.
+    #[cfg(windows)]
+    #[test]
+    fn an_image_becomes_a_bitmap_windows_can_read() {
+        use image::ImageEncoder;
+
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(&[255, 0, 0, 255, 0, 0, 255, 255], 2, 1, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        let dib = dib_of(&png).unwrap();
+        assert_eq!(dib.len(), 40 + 2 * 4);
+        assert_eq!(&dib[0..4], &40u32.to_le_bytes(), "header size");
+        assert_eq!(&dib[4..8], &2i32.to_le_bytes(), "width");
+        assert_eq!(&dib[8..12], &1i32.to_le_bytes(), "height, bottom-up");
+        assert_eq!(&dib[14..16], &32u16.to_le_bytes(), "bits per pixel");
+        assert_eq!(&dib[40..], &[0, 0, 255, 255, 255, 0, 0, 255], "BGRA, red then blue");
+        assert!(dib_of(b"not an image").is_none());
     }
 }

@@ -24,7 +24,12 @@ const RELEASE_CHORD: [Key; 4] = [
 
 /// The chord spelled out, logged the moment the cursor leaves — the one time
 /// someone might need it is the one time they cannot look it up.
+#[cfg(target_os = "macos")]
 const RELEASE_HINT: &str = "Ctrl+Option+Cmd";
+/// Only the macOS backend watches for the everyday toggle; elsewhere the
+/// release chord is the way back.
+#[cfg(not(target_os = "macos"))]
+const RELEASE_HINT: &str = "Ctrl+Shift+Alt+Super";
 
 /// What crossing an armed edge means. Decided apart from the backends, because
 /// getting it wrong strands the cursor and the keyboard with it.
