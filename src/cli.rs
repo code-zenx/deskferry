@@ -9,7 +9,7 @@ use crate::{config_dir, Role};
 #[derive(Parser)]
 #[command(name = "glide", about = "Share one keyboard and mouse across machines")]
 pub(super) struct Cli {
-    /// Config file (default: ~/.config/glide/config.toml)
+    /// Config file (default: ~/.config/glide/config.toml, %APPDATA%\glide\config.toml on Windows)
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]

@@ -84,3 +84,17 @@ on anorak (no input, no `Caps`). Now it falls through to layer-shell.
 macOS→Linux key-code lookup, which `map_key` now calls. View Screen's window
 reads keys from AppKit rather than through the tap, and uses it so both paths
 type the same keys on the device.
+
+## The Windows input hook never waits either
+
+The same hazard exists on Windows. `WH_MOUSE_LL` and `WH_KEYBOARD_LL` hooks
+sit in the input path of every application, just as the macOS tap does.
+Upstream announced a crossing with `blocking_send(...).unwrap()` into a
+10-slot channel.
+
+Changed, Windows only:
+
+- The event channel holds 1024.
+- The crossing (`CaptureEvent::Begin`) is sent with `try_send`. If the channel
+  is full, the hook gives up the grab and the cursor stays on this machine.
+  It neither blocks the desktop's input nor panics the hook thread.

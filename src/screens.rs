@@ -74,15 +74,54 @@ pub fn local() -> Vec<Screen> {
         .collect()
 }
 
+/// Every monitor in the virtual desktop, in physical pixels. The process is
+/// per-monitor DPI aware (see `main`), so these are the same coordinates the
+/// input hook reports and a scaled display is not drawn shrunk.
+#[cfg(windows)]
+pub fn local() -> Vec<Screen> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW};
+
+    unsafe extern "system" fn found(monitor: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
+        // SAFETY: `out` is the `Vec` passed below, alive for the whole call.
+        let screens = unsafe { &mut *(out.0 as *mut Vec<Screen>) };
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if unsafe { GetMonitorInfoW(monitor, &mut info.monitorInfo) }.as_bool() {
+            let r = info.monitorInfo.rcMonitor;
+            let name = String::from_utf16_lossy(&info.szDevice);
+            // `\\.\DISPLAY1`, NUL-padded: keep the part a person recognises.
+            let name = name.trim_end_matches('\0').trim_start_matches(r"\\.\").to_string();
+            screens.push(Screen {
+                name,
+                x: r.left,
+                y: r.top,
+                w: (r.right - r.left).max(0) as u32,
+                h: (r.bottom - r.top).max(0) as u32,
+            });
+        }
+        true.into()
+    }
+
+    let mut screens: Vec<Screen> = Vec::new();
+    let out = LPARAM(&mut screens as *mut Vec<Screen> as isize);
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(found), out) };
+    screens.retain(|s| s.w > 0 && s.h > 0);
+    // Left to right, as the other platforms list them.
+    screens.sort_by_key(|s| (s.x, s.y));
+    screens
+}
+
 /// Hyprland already knows the layout; asking it beats talking Wayland again.
 /// Anything else (nullbyte's Xfce) is X11, where xrandr knows.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 pub fn local() -> Vec<Screen> {
     let hyprland = hyprland();
     if hyprland.is_empty() { xrandr() } else { hyprland }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn hyprland() -> Vec<Screen> {
     let output = std::process::Command::new("hyprctl").args(["-j", "monitors"]).output();
     let Ok(output) = output else { return Vec::new() };
@@ -101,7 +140,7 @@ fn hyprland() -> Vec<Screen> {
         .collect()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn xrandr() -> Vec<Screen> {
     let Ok(output) = std::process::Command::new("xrandr").arg("--listmonitors").output() else { return Vec::new() };
     xrandr_monitors(&String::from_utf8_lossy(&output.stdout))
@@ -109,7 +148,7 @@ fn xrandr() -> Vec<Screen> {
 
 /// Mirrored outputs (a laptop panel cloned to HDMI) are one screen to the
 /// cursor, so each spot on the desktop is listed once.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn xrandr_monitors(text: &str) -> Vec<Screen> {
     let mut screens: Vec<Screen> = Vec::new();
     for s in text.lines().skip(1).filter_map(xrandr_monitor) {
@@ -121,7 +160,7 @@ fn xrandr_monitors(text: &str) -> Vec<Screen> {
 }
 
 /// One line of `xrandr --listmonitors`: ` 0: +*HDMI-1 1920/528x1080/297+0+0  HDMI-1`.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn xrandr_monitor(line: &str) -> Option<Screen> {
     let mut parts = line.split_whitespace();
     let geometry = parts.nth(2)?;
@@ -156,7 +195,7 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn xrandr_lines_parse() {
         let screen = xrandr_monitor(" 1: +eDP-1 1920/309x1080/173+-1920+0  eDP-1").unwrap();
@@ -174,7 +213,7 @@ mod tests {
         // there is no compositor and reporting nothing is the right answer;
         // where there is one, a machine with no screen would make the arrange
         // window lie.
-        let session = cfg!(target_os = "macos")
+        let session = cfg!(any(target_os = "macos", windows))
             || std::env::var_os("WAYLAND_DISPLAY").is_some()
             || std::env::var_os("DISPLAY").is_some();
         assert!(!session || !screens.is_empty(), "a machine with a display must report one");
