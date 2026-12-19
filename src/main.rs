@@ -91,7 +91,7 @@ fn daemon(
     })
 }
 
-/// The control socket a status bar or `glide ctl` steers the daemon through.
+/// The control socket a status bar or `deskferry ctl` steers the daemon through.
 /// The daemon runs on without it, so a failure is only logged.
 async fn serve_ctl(
     ctl_control: tokio::sync::mpsc::UnboundedSender<input::Control>,
@@ -133,7 +133,7 @@ fn mark_all(status: &status::Status, config: &Config) {
 /// to stderr.
 fn start_logging(file: Option<PathBuf>) {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| "glide=info".into());
+        .unwrap_or_else(|_| "deskferry=info".into());
     match file.and_then(|path| std::fs::File::create(path).ok()) {
         Some(file) => tracing_subscriber::fmt()
             .with_env_filter(filter)
@@ -156,6 +156,7 @@ fn main() -> Result<()> {
     #[cfg(not(app))]
     let log = None;
     start_logging(log);
+    config::adopt_old_config(&Os::config_dir());
     Os::prepare();
     // A panic in a background task otherwise goes to stderr, which the app
     // does not have: the task just stops, and nothing says why.
@@ -185,7 +186,7 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// `glide init`: write a fresh config and make this machine's certificate.
+/// `deskferry init`: write a fresh config and make this machine's certificate.
 fn init(path: PathBuf, name: &str, role: &Role) -> Result<()> {
     if path.exists() {
         bail!("{} already exists", path.display());
@@ -213,11 +214,11 @@ fn init(path: PathBuf, name: &str, role: &Role) -> Result<()> {
     Ok(())
 }
 
-/// `glide run`: the daemon on its own, without the menu bar.
+/// `deskferry run`: the daemon on its own, without the menu bar.
 fn run(path: PathBuf) -> Result<()> {
     let config = load(&path)?;
     if config.peers.is_empty() && config.role == Role::Client {
-        bail!("no server in {}: pair with one using the `glide join …` command its invite prints", path.display());
+        bail!("no server in {}: pair with one using the `deskferry join …` command its invite prints", path.display());
     }
     let identity = link::Identity::load_or_create(&Os::config_dir())?;
     let status = Arc::new(status::Status::default());
@@ -227,7 +228,7 @@ fn run(path: PathBuf) -> Result<()> {
     Ok(())
 }
 
-/// `glide status`: print what the daemon is doing, once or on every change.
+/// `deskferry status`: print what the daemon is doing, once or on every change.
 fn print_status(json: &bool, watch: &bool, icon: &bool) {
     let mut last = String::new();
     loop {

@@ -1,4 +1,4 @@
-//! Everything glide needs from the operating system, behind one port.
+//! Everything deskferry needs from the operating system, behind one port.
 //!
 //! The rest of the crate is the same on every system: the protocol, the link,
 //! the input session, the clipboard watcher, and the rules of the extended
@@ -66,7 +66,7 @@ pub trait Platform {
     fn config_dir() -> PathBuf;
 
     /// Where the daemon writes what it is doing, for status bars and
-    /// `glide status`.
+    /// `deskferry status`.
     fn status_path() -> PathBuf;
 
     /// Write a file only this user may read: the private key.
@@ -91,17 +91,17 @@ pub trait Platform {
     /// Run once, first thing in `main`.
     fn prepare() {}
 
-    /// Resolves when the system asks glide to stop.
+    /// Resolves when the system asks deskferry to stop.
     fn stopped() -> impl Future<Output = ()> + Send {
         async {
             let _ = tokio::signal::ctrl_c().await;
         }
     }
 
-    /// After `glide join` wrote a new config: a running daemon reads it only
+    /// After `deskferry join` wrote a new config: a running daemon reads it only
     /// at start.
     fn restart_service() {
-        println!("Start glide to connect: `glide run` (restart it if it is already running).");
+        println!("Start deskferry to connect: `deskferry run` (restart it if it is already running).");
     }
 
     /// A notification in the corner of the screen, where the system has one.
@@ -121,13 +121,13 @@ pub trait Platform {
         crate::clipboard::set_text(text);
     }
 
-    /// The local channel `glide ctl` reaches the daemon through.
+    /// The local channel `deskferry ctl` reaches the daemon through.
     fn control_path() -> PathBuf;
 
     /// Listen on the control channel: each item is one client.
     fn control_listen(path: PathBuf) -> anyhow::Result<impl Stream<Item = io::Result<impl ControlConn>> + Send>;
 
-    /// `glide ctl`'s end of the control channel.
+    /// `deskferry ctl`'s end of the control channel.
     fn control_connect(path: &Path) -> io::Result<impl io::Read + io::Write>;
 
     /// An arriving key or pointer event, just before this machine types it.
@@ -136,7 +136,7 @@ pub trait Platform {
     }
 }
 
-/// One `glide ctl` client's connection, as the daemon sees it.
+/// One `deskferry ctl` client's connection, as the daemon sees it.
 pub trait ControlConn: AsyncRead + AsyncWrite + Send + 'static {}
 
 impl<T: AsyncRead + AsyncWrite + Send + 'static> ControlConn for T {}

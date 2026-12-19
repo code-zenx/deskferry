@@ -65,7 +65,7 @@ struct ViewState {
 define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "GlideArrangeView"]
+    #[name = "DeskFerryArrangeView"]
     #[ivars = ViewState]
     struct ArrangeView;
 

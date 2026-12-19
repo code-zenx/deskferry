@@ -28,9 +28,9 @@ use crate::proto::ScreenMode;
 mod screencopy;
 
 /// The headless monitor made for a box with no screen, by this name.
-const HEADLESS: &str = "GLIDE";
+const HEADLESS: &str = "DESKFERRY";
 /// The null sink whose monitor is recorded.
-const SINK: &str = "glide_view";
+const SINK: &str = "deskferry_view";
 /// X11 has no refresh rate to ask Hyprland for.
 const X11_HZ: u32 = 60;
 /// What each encoder is asked for, where it has the setting at all.

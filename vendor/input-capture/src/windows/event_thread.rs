@@ -294,7 +294,7 @@ fn check_client_activation(wparam: WPARAM, lparam: LPARAM) -> bool {
 
     /* notify main thread */
     log::debug!("ENTERED @ {prev_pos:?} -> {curr_pos:?}");
-    // glide: this runs inside a low-level hook, which sits in the input path
+    // deskferry: this runs inside a low-level hook, which sits in the input path
     // of every application. Waiting here freezes the whole desktop's mouse
     // and keyboard, and a panic here kills the hook thread with the cursor
     // grabbed. If the consumer cannot take the handover, stay local instead.

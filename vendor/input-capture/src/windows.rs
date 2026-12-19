@@ -19,7 +19,7 @@ pub struct WindowsInputCapture {
 
 #[async_trait]
 impl Capture for WindowsInputCapture {
-    /// glide: this backend has no per-display barrier; the setting is ignored.
+    /// deskferry: this backend has no per-display barrier; the setting is ignored.
     async fn restrict_to_display(&mut self, _index: Option<usize>) {}
     async fn create(&mut self, pos: Position) -> Result<(), CaptureError> {
         self.event_thread.create(pos);
@@ -43,7 +43,7 @@ impl Capture for WindowsInputCapture {
 
 impl WindowsInputCapture {
     pub(crate) fn new() -> Self {
-        // glide: room for about a second of pointer motion. The hook sends
+        // deskferry: room for about a second of pointer motion. The hook sends
         // with try_send, so a short channel drops events the moment the
         // consumer is a little late.
         let (event_tx, event_rx) = channel(1024);

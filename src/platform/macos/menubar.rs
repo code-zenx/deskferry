@@ -1,4 +1,4 @@
-//! The macOS face of glide: an icon in the menu bar, and a menu that lists
+//! The macOS face of deskferry: an icon in the menu bar, and a menu that lists
 //! every device with what it is doing. Each device's submenu switches it on
 //! or off, makes it the extended display, views its screen, or forgets it;
 //! *Add Device…* copies an invite for a new one.
@@ -54,7 +54,7 @@ pub struct Ivars {
 
 define_class!(
     #[unsafe(super(NSObject))]
-    #[name = "GlideMenuTarget"]
+    #[name = "DeskFerryMenuTarget"]
     #[ivars = Ivars]
     struct MenuTarget;
 
@@ -96,7 +96,7 @@ define_class!(
             let _ = self.ivars().control.send(Control::RetryBackends);
         }
 
-        /// Copy a fresh `glide join …` command for the new machine.
+        /// Copy a fresh `deskferry join …` command for the new machine.
         #[unsafe(method(addDevice:))]
         fn add_device(&self, _sender: &NSMenuItem) {
             match crate::pair::invite(&self.ivars().me) {
@@ -106,7 +106,7 @@ define_class!(
                     board.setString_forType(&NSString::from_str(&command), unsafe { NSPasteboardTypeString });
                     Os::notify("Invite copied", "Paste it into a terminal on the new machine. Valid for 10 minutes.");
                 }
-                Err(e) => Os::notify("Glide could not make an invite", &e.to_string()),
+                Err(e) => Os::notify("DeskFerry could not make an invite", &e.to_string()),
             }
         }
 
@@ -286,14 +286,14 @@ pub fn run(status: Arc<Status>, control: UnboundedSender<Control>, config_path: 
     let grant = command(mtm, "Grant Input Permissions…", sel!(permissions:), "", &target);
     menu.addItem(&grant);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    menu.addItem(&command(mtm, "Quit Glide", sel!(quit:), "q", &target));
+    menu.addItem(&command(mtm, "Quit DeskFerry", sel!(quit:), "q", &target));
     item.setMenu(Some(&menu));
 
     let button = item.button(mtm).context("the status item has no button")?;
     match menu_bar_icon(mtm) {
         Some(icon) => button.setImage(Some(&icon)),
         // No icon in the bundle: fall back to a letter rather than nothing.
-        None => button.setTitle(ns_string!("G")),
+        None => button.setTitle(ns_string!("D")),
     }
 
     let reader = status.clone();
@@ -310,11 +310,11 @@ pub fn run(status: Arc<Status>, control: UnboundedSender<Control>, config_path: 
         shown.setHidden(state.display.is_empty());
         // The permission item only makes sense while something is refused.
         grant.setHidden(!state.denied);
-        button.setToolTip(Some(&NSString::from_str(&format!("Glide: {}", state.menu_summary()))));
+        button.setToolTip(Some(&NSString::from_str(&format!("DeskFerry: {}", state.menu_summary()))));
     };
     redraw();
     // Lets the window be smoke-tested without a human clicking the menu.
-    if std::env::var_os("GLIDE_OPEN_ARRANGE").is_some() {
+    if std::env::var_os("DESKFERRY_OPEN_ARRANGE").is_some() {
         let _: () = unsafe { msg_send![&*target, arrangeWindow: &*NSMenuItem::new(mtm)] };
     }
     // A machine that cannot capture is useless as a sender; ask straight away

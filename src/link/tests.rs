@@ -28,7 +28,7 @@ fn the_clipboard_never_shares_a_lane_with_input() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_switched_off_device_is_refused_and_told_why() -> Result<()> {
     use crate::{Role, Side};
-    let dir = std::env::temp_dir().join(format!("glide-off-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("deskferry-off-{}", std::process::id()));
     let (id_server, id_client) = (Identity::load_or_create(&dir.join("s"))?, Identity::load_or_create(&dir.join("c"))?);
     let config = |peer: &Identity, role, enabled| Config {
         name: "me".into(),
@@ -51,7 +51,7 @@ async fn a_switched_off_device_is_refused_and_told_why() -> Result<()> {
 
     let (accepted, dialed) = tokio::join!(
         async { server.accept().await.unwrap().await.unwrap() },
-        async { client.connect(server.local_addr().unwrap(), "glide").unwrap().await.unwrap() },
+        async { client.connect(server.local_addr().unwrap(), "deskferry").unwrap().await.unwrap() },
     );
     serve(accepted, "peer", false, &server_links, &status, &to_session, &linked).await?;
     assert!(!server_links.connected("peer"), "the server never registers it");
@@ -67,7 +67,7 @@ async fn a_switched_off_device_is_refused_and_told_why() -> Result<()> {
 /// after the device has left the status. It must not put the row back.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_forgotten_device_stays_out_of_the_menu() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!("glide-forget-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("deskferry-forget-{}", std::process::id()));
     let (listener, dialer, peer) = loopback(&dir)?;
     let links = Links::new(vec![peer.clone()], true);
     let status = Status::at(dir.join("status"));
@@ -76,7 +76,7 @@ async fn a_forgotten_device_stays_out_of_the_menu() -> Result<()> {
     let (linked, mut link_state) = unbounded_channel();
     let (accepted, dialed) = tokio::join!(
         async { listener.endpoint.accept().await.unwrap().await.unwrap() },
-        async { dialer.endpoint.connect(peer.addrs[0], "glide").unwrap().await.unwrap() },
+        async { dialer.endpoint.connect(peer.addrs[0], "deskferry").unwrap().await.unwrap() },
     );
     let (mut hello, _replies) = dialed.open_bi().await?;
     hello.write_all(&0u32.to_be_bytes()).await?;
@@ -106,7 +106,7 @@ struct Pair {
 impl Pair {
     fn start(name: &str, paired: bool) -> Result<Self> {
         use crate::{Role, Side};
-        let dir = std::env::temp_dir().join(format!("glide-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskferry-{name}-{}", std::process::id()));
         let (id_server, id_client) = (Identity::load_or_create(&dir.join("s"))?, Identity::load_or_create(&dir.join("c"))?);
         let peer = |name: &str, id: &Identity, addrs| Peer {
             name: name.into(), addrs, fingerprint: id.fingerprint(), position: Side::Right, display: None, enabled: true, control: false,
@@ -173,7 +173,7 @@ async fn a_device_forgotten_while_away_is_told_when_it_returns() -> Result<()> {
     Ok(())
 }
 
-/// `glide join` under a new certificate closes the old link. A daemon still
+/// `deskferry join` under a new certificate closes the old link. A daemon still
 /// running on the old one must not then delete the pairing just written.
 #[tokio::test(flavor = "multi_thread")]
 async fn re_pairing_under_a_new_certificate_is_not_forgetting() -> Result<()> {
@@ -214,7 +214,7 @@ async fn a_big_clipboard_item_neither_corrupts_nor_delays_input() -> Result<()> 
     use input_event::{Event, KeyboardEvent};
 
     const KEYS: u32 = 200;
-    let dir = std::env::temp_dir().join(format!("glide-link-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("deskferry-link-{}", std::process::id()));
     let (here, there) = (dir.join("here"), dir.join("there"));
     let (id_here, id_there) = (Identity::load_or_create(&here)?, Identity::load_or_create(&there)?);
 
@@ -251,7 +251,7 @@ async fn a_big_clipboard_item_neither_corrupts_nor_delays_input() -> Result<()> 
     // writer and pinger it spawned holding the connection open.
     let (accepted, dialed) = tokio::join!(
         async { receiver.accept().await.unwrap().await.unwrap() },
-        async { sender.connect(addr, "glide").unwrap().await.unwrap() },
+        async { sender.connect(addr, "deskferry").unwrap().await.unwrap() },
     );
     let hang_up = dialed.clone();
     let accepting = tokio::spawn({

@@ -86,7 +86,7 @@ impl Links {
                 drop(roster);
                 if rekeyed {
                     // Not FORGOTTEN: a daemon still on the old certificate
-                    // would delete the pairing `glide join` just wrote.
+                    // would delete the pairing `deskferry join` just wrote.
                     self.disconnect(&peer.name, REPLACED);
                 }
             }

@@ -1,6 +1,6 @@
 //! Adding a device with one paste. The server makes an invite — its name,
 //! addresses, certificate fingerprint and a one-time secret — and shows it as
-//! a `glide join …` command. Run on the new machine, that command dials the
+//! a `deskferry join …` command. Run on the new machine, that command dials the
 //! server with the invite's fingerprint pinned and presents the secret; the
 //! server checks it and adds the newcomer's own certificate to its peers.
 //!
@@ -25,7 +25,7 @@ use crate::status::Status;
 use crate::{Peer, Side};
 
 const LIFETIME: Duration = Duration::from_secs(10 * 60);
-const PREFIX: &str = "glide1";
+const PREFIX: &str = "deskferry1";
 /// Separates the invite's fields. Shell-safe, and in no hostname, address or
 /// hex string, so the whole invite pastes as one word.
 const SEP: char = '+';
@@ -52,7 +52,7 @@ pub struct Me {
     pub fingerprint: String,
 }
 
-/// The parts of a `glide join` token.
+/// The parts of a `deskferry join` token.
 #[derive(Debug, PartialEq)]
 pub struct Token {
     pub server: String,
@@ -70,9 +70,9 @@ impl Token {
     pub fn parse(text: &str) -> Result<Self> {
         let parts: Vec<&str> = text.trim().split(SEP).collect();
         let [prefix, server, addrs, fingerprint, secret] = parts[..] else {
-            bail!("that is not a glide invite");
+            bail!("that is not a deskferry invite");
         };
-        ensure!(prefix == PREFIX, "this invite is for a different glide version ({prefix})");
+        ensure!(prefix == PREFIX, "this invite is for a different deskferry version ({prefix})");
         let addrs = addrs.split(',').map(|a| a.parse().with_context(|| format!("bad address {a}"))).collect::<Result<Vec<_>>>()?;
         ensure!(!addrs.is_empty(), "the invite has no address");
         let bytes = unhex(secret).context("bad secret in the invite")?;
@@ -96,7 +96,7 @@ pub fn invite(me: &Me) -> Result<String> {
     *INVITE.lock().unwrap() = Some(Invite { secret, expires: Instant::now() + LIFETIME });
     let token = Token { server: me.name.clone(), addrs, fingerprint: me.fingerprint.clone(), secret };
     info!("invite made, valid for ten minutes");
-    Ok(format!("glide join {}", token.encode()))
+    Ok(format!("deskferry join {}", token.encode()))
 }
 
 /// Use the invite if this is its secret: right secret, not expired, not used.
@@ -144,7 +144,7 @@ pub async fn accept(
     let reply = match pair(&conn, &mut recv, me, links, config_path, control, status).await {
         Ok(peer) => {
             info!(peer = %peer.name, %from, side = ?peer.position, "device paired");
-            Os::notify("Glide", &format!("{} added", peer.name));
+            Os::notify("DeskFerry", &format!("{} added", peer.name));
             Reply { ok: true, error: String::new(), position: Some(peer.position.opposite()) }
         }
         Err(e) => {
@@ -189,7 +189,7 @@ fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 64 && !name.contains(SEP) && name.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c))
 }
 
-/// The new machine's half: `glide join <token>`.
+/// The new machine's half: `deskferry join <token>`.
 pub async fn join(token: &str, name: Option<String>, config_path: &Path, config_dir: &Path) -> Result<()> {
     let (me, server) = pair_with(token, name, config_path, config_dir).await?;
     println!("Paired {me} with {server}.");
@@ -228,7 +228,7 @@ async fn pair_with(token: &str, name: Option<String>, config_path: &Path, config
     let mut last = anyhow::anyhow!("no address answered");
     let mut reached = None;
     for addr in &token.addrs {
-        let attempt = async { anyhow::Ok(endpoint.connect(*addr, "glide")?.await?) };
+        let attempt = async { anyhow::Ok(endpoint.connect(*addr, "deskferry")?.await?) };
         match tokio::time::timeout(Duration::from_secs(5), attempt).await {
             Ok(Ok(conn)) => {
                 reached = Some((*addr, conn));
@@ -266,7 +266,7 @@ fn hostname() -> String {
         .and_then(|o| String::from_utf8(o.stdout).ok())
         .map(|h| h.trim().split('.').next().unwrap_or("").to_string())
         .filter(|h| !h.is_empty())
-        .unwrap_or_else(|| "glide-client".into())
+        .unwrap_or_else(|| "deskferry-client".into())
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -295,7 +295,7 @@ mod tests {
         let text = token.encode();
         assert!(!text.contains(char::is_whitespace), "one word: {text}");
         assert_eq!(Token::parse(&format!("  {text}\n")).unwrap(), token);
-        assert!(Token::parse("glide2+a+1.2.3.4:1+ab+00").is_err(), "other versions are refused");
+        assert!(Token::parse("deskferry2+a+1.2.3.4:1+ab+00").is_err(), "other versions are refused");
         assert!(Token::parse("hello").is_err());
     }
 
@@ -307,7 +307,7 @@ mod tests {
 
         let me = Me { name: "goldengate".into(), port: 4242, fingerprint: "ab".repeat(32) };
         let command = invite(&me).unwrap();
-        let token = Token::parse(command.strip_prefix("glide join ").unwrap()).unwrap();
+        let token = Token::parse(command.strip_prefix("deskferry join ").unwrap()).unwrap();
         assert!(open());
         assert!(redeem(&[0; 16]).is_err(), "a wrong secret is refused");
         assert!(open(), "a wrong guess does not use the invite up");
@@ -321,7 +321,7 @@ mod tests {
         assert!(redeem(&secret).is_err(), "an expired invite is refused");
 
         // A server with no devices yet, on loopback.
-        let dir = std::env::temp_dir().join(format!("glide-pair-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskferry-pair-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let server_id = crate::link::Identity::load_or_create(&dir.join("server"))?;
         let server_cfg = dir.join("server/config.toml");
@@ -352,7 +352,7 @@ mod tests {
 
         let me = Me { name: "goldengate".into(), port: addr.port(), fingerprint: server_id.fingerprint() };
         let command = invite(&me)?;
-        let mut token = Token::parse(command.strip_prefix("glide join ").unwrap())?;
+        let mut token = Token::parse(command.strip_prefix("deskferry join ").unwrap())?;
         token.addrs = vec![addr];
         let text = token.encode();
         let client_cfg = dir.join("client/config.toml");

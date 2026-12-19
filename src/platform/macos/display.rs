@@ -6,7 +6,7 @@
 //! `CGVirtualDisplay` is private API — the same one DeskPad and BetterDisplay
 //! use — so it is reached through the Objective-C runtime by name. If a macOS
 //! update removes it, starting the display fails with a message and nothing
-//! else in glide is affected.
+//! else in deskferry is affected.
 //!
 //! Everything lives on a thread of its own, away from the event tap: the
 //! capture and encoder callbacks run on their own queues and only ever touch
@@ -72,13 +72,13 @@ pub struct Capture {
 impl Capture {
     pub fn start(screen: ScreenMode, place: Place, hidpi: bool, slot: Arc<Slot>) -> Result<Self> {
         if !unsafe { CGPreflightScreenCaptureAccess() } {
-            // Adds Glide to the Screen Recording list and asks, once.
+            // Adds DeskFerry to the Screen Recording list and asks, once.
             unsafe { CGRequestScreenCaptureAccess() };
             bail!("needs Screen Recording permission");
         }
         let (ready, started) = mpsc::channel();
         let (stop, stopped) = mpsc::channel::<()>();
-        let thread = std::thread::Builder::new().name("glide-display".into()).spawn(move || {
+        let thread = std::thread::Builder::new().name("deskferry-display".into()).spawn(move || {
             match Running::new(screen, place, hidpi, slot) {
                 Ok(running) => {
                     let _ = ready.send(Ok(()));
@@ -121,7 +121,7 @@ struct Running {
 
 impl Running {
     fn new(screen: ScreenMode, place: Place, hidpi: bool, slot: Arc<Slot>) -> Result<Self> {
-        let queue = DispatchQueue::new("dev.glide.display", DispatchQueueAttr::SERIAL);
+        let queue = DispatchQueue::new("dev.deskferry.display", DispatchQueueAttr::SERIAL);
         let (display, id) = virtual_display(screen, hidpi, &queue)?;
         // Blurrier or misplaced is still usable, so these are logged, not fatal.
         if hidpi {
@@ -231,7 +231,7 @@ pub struct Sink {
 define_class!(
     /// Where ScreenCaptureKit delivers frames: straight into the encoder.
     #[unsafe(super(NSObject))]
-    #[name = "GlideFrameSink"]
+    #[name = "DeskFerryFrameSink"]
     #[ivars = Sink]
     struct FrameSink;
 

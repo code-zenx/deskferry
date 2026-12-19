@@ -1,10 +1,10 @@
 //! View Screen: a Linux machine's screen and sound in a fullscreen window on
 //! the Mac, with the Mac's keyboard and mouse driving it while the user is in
-//! that window — Moonlight and Sunshine, inside glide.
+//! that window — Moonlight and Sunshine, inside deskferry.
 //!
 //! The Mac asks with `Msg::View(true)`; the peer answers `ViewReady` with the
 //! mode of the screen it will send. The Mac then dials a connection of its
-//! own (ALPN `glide-view/1`, see `link.rs`), and the peer opens two streams
+//! own (ALPN `deskferry-view/1`, see `link.rs`), and the peer opens two streams
 //! back on it: video, framed exactly like an extended display's
 //! (`display::send_frames`), and sound, as `[u32 len][packet]` frames of Opus,
 //! or of raw PCM where the peer has no Opus encoder. Each stream starts with
@@ -12,7 +12,7 @@
 //! opened them in, and the Mac knows how to decode the sound.
 //!
 //! The window's own input is `platform/macos/view/input.rs`'s business. The session
-//! (`input.rs`) decides when a view starts and ends: from the menu, `glide ctl`,
+//! (`input.rs`) decides when a view starts and ends: from the menu, `deskferry ctl`,
 //! the window's close button, or the device going away. Input coming home does
 //! not end it.
 
@@ -203,7 +203,7 @@ impl Watching {
             }
             Step::Fail(why) => {
                 warn!(peer = %name, "cannot view it: {why}");
-                Os::notify(&format!("Glide cannot view {name}"), &why);
+                Os::notify(&format!("DeskFerry cannot view {name}"), &why);
                 let _ = self.control.send(crate::input::Control::View(None));
             }
         }
@@ -419,7 +419,7 @@ mod tests {
 
     /// Whether the Mac took the sound for Opus.
     async fn cross_view_connection(sound_tag: u8) -> Result<bool> {
-        let name = format!("glide-view-{}-{sound_tag}", std::process::id());
+        let name = format!("deskferry-view-{}-{sound_tag}", std::process::id());
         let dir = std::env::temp_dir().join(name);
         let (linux, mac, peer) = crate::link::loopback(&dir)?;
         let (accepted, dialed) = tokio::join!(

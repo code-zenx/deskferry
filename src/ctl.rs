@@ -1,5 +1,5 @@
 //! A local control channel, so a status bar (or a person) can steer the
-//! running daemon: `glide ctl pause`, `glide ctl peer off anton`. One line in,
+//! running daemon: `deskferry ctl pause`, `deskferry ctl peer off anton`. One line in,
 //! one line back. Only this user can reach it; how depends on the system
 //! (`Platform::control_listen`): a socket made mode 0600, or a named pipe.
 
@@ -92,13 +92,13 @@ async fn answer(stream: impl AsyncRead + AsyncWrite, control: UnboundedSender<Co
     let _ = write.write_all(format!("{reply}\n").as_bytes()).await;
 }
 
-/// `glide ctl …`: send one command to the running daemon and return its reply.
+/// `deskferry ctl …`: send one command to the running daemon and return its reply.
 pub fn send(words: &[String]) -> Result<String> {
     send_to(&Os::control_path(), words)
 }
 
 fn send_to(path: &Path, words: &[String]) -> Result<String> {
-    let mut stream = Os::control_connect(path).with_context(|| format!("glide is not running ({} missing)", path.display()))?;
+    let mut stream = Os::control_connect(path).with_context(|| format!("deskferry is not running ({} missing)", path.display()))?;
     stream.write_all(format!("{}\n", words.join(" ")).as_bytes())?;
     let mut reply = String::new();
     BufReader::new(stream).read_line(&mut reply)?;
@@ -153,11 +153,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_command_reaches_the_daemon_and_nonsense_does_not() {
-        let dir = std::env::temp_dir().join(format!("glide-ctl-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskferry-ctl-test-{}", std::process::id()));
         #[cfg(unix)]
-        let path = dir.join("glide.sock");
+        let path = dir.join("deskferry.sock");
         #[cfg(windows)]
-        let path = PathBuf::from(format!(r"\\.\pipe\glide-ctl-test-{}", std::process::id()));
+        let path = PathBuf::from(format!(r"\\.\pipe\deskferry-ctl-test-{}", std::process::id()));
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let server = tokio::spawn({
             let path = path.clone();

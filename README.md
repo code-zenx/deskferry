@@ -1,8 +1,8 @@
-# <img src="docs/images/icon.png" width="32" align="absmiddle" alt=""> glide
+# <img src="docs/images/icon.png" width="32" align="absmiddle" alt=""> deskferry
 
 **[Download](#download) · [Install](#install) · [Screens](#arranging-screens) · [Contributing](#contributing)**
 
-[![Release](https://img.shields.io/github/v/release/code-zenx/glide)](https://github.com/code-zenx/glide/releases/latest)
+[![Release](https://img.shields.io/github/v/release/code-zenx/deskferry)](https://github.com/code-zenx/deskferry/releases/latest)
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Hyprland-8a6ff6)
 ![Rust](https://img.shields.io/badge/built%20with-Rust-dea584)
@@ -12,9 +12,9 @@ screen and it shows up on Linux. Copy on one, paste on the other.
 
 Inspired by [Barrier](https://github.com/debauchee/barrier) and
 [lan-mouse](https://github.com/feschber/lan-mouse): Barrier does not work on
-Wayland, and lan-mouse has no clipboard sync, so glide does both.
+Wayland, and lan-mouse has no clipboard sync, so deskferry does both.
 
-![How glide works](docs/images/how-it-works.svg)
+![How deskferry works](docs/images/how-it-works.svg)
 
 ## What it does
 
@@ -32,11 +32,11 @@ Wayland, and lan-mouse has no clipboard sync, so glide does both.
 
 ## Download
 
-Get the latest build from [Releases](https://github.com/code-zenx/glide/releases/latest):
+Get the latest build from [Releases](https://github.com/code-zenx/deskferry/releases/latest):
 
-- **Mac:** `Glide-macos-arm64.zip`. Unzip it, move `Glide.app` to Applications, then run
-  `xattr -dr com.apple.quarantine /Applications/Glide.app` once so macOS lets it open.
-- **Linux:** `glide-linux-x86_64.tar.gz`. Unpack it into `~/.local/bin`.
+- **Mac:** `DeskFerry-macos-arm64.zip`. Unzip it, move `DeskFerry.app` to Applications, then run
+  `xattr -dr com.apple.quarantine /Applications/DeskFerry.app` once so macOS lets it open.
+- **Linux:** `deskferry-linux-x86_64.tar.gz`. Unpack it into `~/.local/bin`.
 
 Then follow steps 2 to 4 below. To build it yourself instead, you need
 [Rust](https://rustup.rs).
@@ -48,44 +48,44 @@ Then follow steps 2 to 4 below. To build it yourself instead, you need
 ### 1. Build
 
 ```sh
-git clone https://github.com/code-zenx/glide.git
-cd glide
+git clone https://github.com/code-zenx/deskferry.git
+cd deskferry
 ```
 
 On **macOS**, build the app:
 
 ```sh
-bash contrib/bundle.sh        # installs /Applications/Glide.app
+bash contrib/bundle.sh        # installs /Applications/DeskFerry.app
 ```
 
 On **Linux**:
 
 ```sh
 cargo build --release
-install -Dm755 target/release/glide ~/.local/bin/glide
+install -Dm755 target/release/deskferry ~/.local/bin/deskferry
 ```
 
 ### 2. Create the server's config
 
-Run this on the Mac, from the `glide` folder (or use
-`/Applications/Glide.app/Contents/MacOS/glide` if you downloaded glide):
+Run this on the Mac, from the `deskferry` folder (or use
+`/Applications/DeskFerry.app/Contents/MacOS/deskferry` if you downloaded deskferry):
 
 ```sh
-./target/release/glide init --name mymac --role server
+./target/release/deskferry init --name mymac --role server
 ```
 
 ### 3. Pair each Linux machine
 
-Open Glide on the Mac, click **Add Device…** in its menu, and paste the copied
+Open DeskFerry on the Mac, click **Add Device…** in its menu, and paste the copied
 command into a terminal on the Linux machine:
 
 ```sh
-glide join glide1+mymac+192.168.1.20:4242+<fingerprint>+<secret>
+deskferry join deskferry1+mymac+192.168.1.20:4242+<fingerprint>+<secret>
 ```
 
 That creates the Linux machine's config and certificate, and the Mac adds it
 on a free screen edge. No restart is needed. An invite works once and expires after ten
-minutes. `glide invite` on the Mac prints the same command, for when you are
+minutes. `deskferry invite` on the Mac prints the same command, for when you are
 working over ssh. Pair as many machines as you like.
 
 The Mac's menu lists every device. Each device's submenu turns it **On** or
@@ -97,13 +97,13 @@ offline, the next time it connects). Click the picture and the Mac's keyboard an
 device; leave the window (Cmd+Tab, swipe to another Space, another app) and
 they are the Mac's again while the picture keeps playing. The view ends when
 you close its window or untick View Screen. From a terminal, use
-`glide ctl peer on|off|forget <name>`, `glide ctl extend <name>|off` and
-`glide ctl view <name>|off`.
+`deskferry ctl peer on|off|forget <name>`, `deskferry ctl extend <name>|off` and
+`deskferry ctl view <name>|off`.
 
 <details><summary>Pairing by hand instead</summary>
 
-Run `glide init --name mybox --role client` on Linux. Then add each machine
-to the other's `~/.config/glide/config.toml`, using `glide fingerprint` from
+Run `deskferry init --name mybox --role client` on Linux. Then add each machine
+to the other's `~/.config/deskferry/config.toml`, using `deskferry fingerprint` from
 each:
 
 ```toml
@@ -118,7 +118,7 @@ fingerprint = "<fingerprint from the other machine>"
 
 ### 4. Run
 
-**Mac:** open Glide from Applications. It does not start at login, so it only
+**Mac:** open DeskFerry from Applications. It does not start at login, so it only
 runs when you open it. The first time, allow it in
 System Settings → Privacy & Security:
 
@@ -129,7 +129,7 @@ System Settings → Privacy & Security:
 **Linux:** start it with your session. Copy the service file:
 
 ```sh
-cp contrib/glide.service ~/.config/systemd/user/
+cp contrib/deskferry.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 ```
 
@@ -137,13 +137,13 @@ Add these two lines to `hyprland.conf`:
 
 ```
 exec-once = systemctl --user import-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR HYPRLAND_INSTANCE_SIGNATURE
-exec-once = systemctl --user start glide.service
+exec-once = systemctl --user start deskferry.service
 ```
 
 On Xfce or another X11 desktop, add an autostart entry whose command is
-`sh -c "systemctl --user import-environment DISPLAY XAUTHORITY && systemctl --user restart glide.service"`.
+`sh -c "systemctl --user import-environment DISPLAY XAUTHORITY && systemctl --user restart deskferry.service"`.
 Building for X11 needs `libxtst-dev` (and GStreamer's dev packages, as on Wayland). To show the
-glide badge in Xfce's top bar, follow the steps at the top of `contrib/glide-genmon.sh`.
+deskferry badge in Xfce's top bar, follow the steps at the top of `contrib/deskferry-genmon.sh`.
 
 That's it. Push the cursor off the edge and it moves to the other machine.
 
@@ -171,12 +171,12 @@ choose **Arrange Screens…**. The other machine is updated for you.
 On Linux:
 
 ```sh
-glide status            # ● 1.8ms  or  → mymac  or  ✕ offline
-glide status --json     # for waybar
+deskferry status            # ● 1.8ms  or  → mymac  or  ✕ offline
+deskferry status --json     # for waybar
 ```
 
 On the Mac, the menu bar icon shows the same thing. For a waybar module, see
-[contrib/waybar-glide.md](contrib/waybar-glide.md).
+[contrib/waybar-deskferry.md](contrib/waybar-deskferry.md).
 
 ## Tips
 
@@ -242,9 +242,9 @@ same name.
 
 - [Barrier](https://github.com/debauchee/barrier) for the idea of a server and a client.
 - [lan-mouse](https://github.com/feschber/lan-mouse) for the input capture and
-  emulation code glide is built on.
+  emulation code deskferry is built on.
 - [TailRemote](https://github.com/LewisOrton/tailremote) by Lewis Orton for
-  the video ideas glide borrows, written anew in Rust: turning the
+  the video ideas deskferry borrows, written anew in Rust: turning the
   encoder's bitrate down when the network fills instead of dropping frames,
   spacing out keyframe requests, and falling back when the Mac encoder
   refuses low-latency mode.

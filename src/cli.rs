@@ -1,4 +1,4 @@
-//! The command line: what `glide` accepts, and where it finds its config.
+//! The command line: what `deskferry` accepts, and where it finds its config.
 
 use std::path::PathBuf;
 
@@ -8,16 +8,16 @@ use crate::platform::{Os, Platform};
 use crate::Role;
 
 #[derive(Parser)]
-#[command(name = "glide", about = "Share one keyboard and mouse across machines")]
+#[command(name = "deskferry", about = "Share one keyboard and mouse across machines")]
 pub(super) struct Cli {
-    /// Config file (default: ~/.config/glide/config.toml, %APPDATA%\glide\config.toml on Windows)
+    /// Config file (default: ~/.config/deskferry/config.toml, %APPDATA%\deskferry\config.toml on Windows)
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]
     pub(super) cmd: Option<Cmd>,
 }
 
-/// What a bare `glide` does: the menu bar app where there is one, the daemon
+/// What a bare `deskferry` does: the menu bar app where there is one, the daemon
 /// elsewhere.
 pub(super) fn default_command() -> Cmd {
     #[cfg(app)]
@@ -59,7 +59,7 @@ pub(super) enum Cmd {
         #[arg(long)]
         icon: bool,
     },
-    /// Make a one-time invite (server): prints the `glide join …` command to
+    /// Make a one-time invite (server): prints the `deskferry join …` command to
     /// run on the new machine. Valid for ten minutes.
     Invite,
     /// Pair this machine with a server, using the command its invite printed

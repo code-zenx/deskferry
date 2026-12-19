@@ -14,7 +14,7 @@ use tracing::info;
 /// Pipe names are machine-wide, so each user gets their own.
 pub fn path() -> PathBuf {
     let user = std::env::var("USERNAME").unwrap_or_default();
-    PathBuf::from(format!(r"\\.\pipe\glide-{user}"))
+    PathBuf::from(format!(r"\\.\pipe\deskferry-{user}"))
 }
 
 /// A named pipe has one instance per client: the next one is made the moment
@@ -27,7 +27,7 @@ pub fn listen(path: PathBuf) -> anyhow::Result<impl Stream<Item = io::Result<Nam
         .first_pipe_instance(true)
         .reject_remote_clients(true)
         .create(&name)
-        .with_context(|| format!("cannot listen on {} (is glide already running?)", path.display()))?;
+        .with_context(|| format!("cannot listen on {} (is deskferry already running?)", path.display()))?;
     info!(path = %path.display(), "control pipe ready");
     Ok(futures::stream::try_unfold(first, move |mut waiting| {
         let name = name.clone();
@@ -60,6 +60,6 @@ mod tests {
     #[test]
     fn each_user_has_a_pipe_of_their_own() {
         let user = std::env::var("USERNAME").unwrap_or_default();
-        assert_eq!(path(), PathBuf::from(format!(r"\\.\pipe\glide-{user}")));
+        assert_eq!(path(), PathBuf::from(format!(r"\\.\pipe\deskferry-{user}")));
     }
 }

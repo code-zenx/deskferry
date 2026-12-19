@@ -1,17 +1,17 @@
-# waybar glide indicator
+# waybar deskferry indicator
 
-Shows glide link state in waybar. `glide status --json --watch` emits one waybar JSON
+Shows deskferry link state in waybar. `deskferry status --json --watch` emits one waybar JSON
 object per change; waybar applies the `class` field (`local`, `sending`, `receiving`,
 `offline`) to the module widget.
 
 ## Module (`~/.config/waybar/config.jsonc`)
 
-Add `"custom/glide"` to `modules-right` (placed before `"network"`, next to the other
+Add `"custom/deskferry"` to `modules-right` (placed before `"network"`, next to the other
 connectivity modules) and define it:
 
 ```jsonc
-  "custom/glide": {
-    "exec": "~/.local/bin/glide status --json --watch",
+  "custom/deskferry": {
+    "exec": "~/.local/bin/deskferry status --json --watch",
     "return-type": "json",
     "tooltip": true
   },
@@ -25,8 +25,8 @@ Adjust the binary path per machine.
 Catppuccin Mocha colours. GTK CSS: no custom properties, plain hex only.
 
 ```css
-/* glide — keyboard/mouse share link; class comes from `glide status --json` */
-#custom-glide {
+/* deskferry — keyboard/mouse share link; class comes from `deskferry status --json` */
+#custom-deskferry {
   padding: 0 8px;
   margin: 0;
   color: #cdd6f4;
@@ -34,24 +34,24 @@ Catppuccin Mocha colours. GTK CSS: no custom properties, plain hex only.
   border-left: 1px solid #313244;
 }
 
-#custom-glide label {
+#custom-deskferry label {
   font-family: "FiraCode Nerd Font Propo", sans-serif;
   min-width: 6rem;
 }
 
-#custom-glide.local {
+#custom-deskferry.local {
   color: #cdd6f4;
 }
 
-#custom-glide.sending {
+#custom-deskferry.sending {
   color: #f9e2af;
 }
 
-#custom-glide.receiving {
+#custom-deskferry.receiving {
   color: #89dceb;
 }
 
-#custom-glide.offline {
+#custom-deskferry.offline {
   color: #6c7086;
 }
 ```
@@ -65,6 +65,6 @@ Catppuccin Mocha colours. GTK CSS: no custom properties, plain hex only.
 bash ~/.config/waybar/reload.sh --reload
 ```
 
-Verify: `pgrep -a -P $(pgrep -x waybar)` should list the `glide status --json --watch`
+Verify: `pgrep -a -P $(pgrep -x waybar)` should list the `deskferry status --json --watch`
 child, and the waybar log (`~/.cache/waybar-reload.log`) should contain no JSON parse
 errors.

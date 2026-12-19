@@ -212,7 +212,7 @@ mod tests {
     /// boundaries and keyframe flags included.
     #[tokio::test(flavor = "multi_thread")]
     async fn frames_cross_a_video_connection_intact() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("glide-video-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskferry-video-{}", std::process::id()));
         let (receiver, sender, peer) = crate::link::loopback(&dir)?;
 
         let frames: Vec<Frame> = (0..50u8)

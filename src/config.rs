@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use tracing::{info, warn};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
@@ -49,7 +50,7 @@ pub struct Peer {
     pub name: String,
     /// Every address this peer may be reachable on: wired first, then wireless
     pub addrs: Vec<SocketAddr>,
-    /// The peer's certificate fingerprint, from `glide fingerprint` on that machine
+    /// The peer's certificate fingerprint, from `deskferry fingerprint` on that machine
     pub fingerprint: String,
     /// Which edge of this screen the peer's screen sits on
     pub position: Side,
@@ -276,7 +277,7 @@ pub fn set_peer_side(path: &Path, peer_name: &str, side: Side) -> Result<()> {
 
 pub(crate) fn load(path: &Path) -> Result<Config> {
     let text = std::fs::read_to_string(path).with_context(|| {
-        format!("no config at {}, run `glide init --name <name> --role <server|client>`", path.display())
+        format!("no config at {}, run `deskferry init --name <name> --role <server|client>`", path.display())
     })?;
     // `role` is the one field with no default: guessing it wrong would either
     // hand the other machine control of this one or share nothing at all.
@@ -285,13 +286,45 @@ pub(crate) fn load(path: &Path) -> Result<Config> {
     })
 }
 
+/// The project was called glide, and kept its config, certificate and key in a
+/// folder of that name next to this one. Moves it over once, so a machine
+/// keeps its pairings across the rename.
+///
+/// shortcut: one rename's worth of history; delete once every machine has
+/// run DeskFerry.
+pub fn adopt_old_config(dir: &Path) {
+    let old = dir.with_file_name("glide");
+    if dir.exists() || !old.is_dir() {
+        return;
+    }
+    match std::fs::rename(&old, dir) {
+        Ok(()) => info!(from = %old.display(), to = %dir.display(), "moved the config left by glide"),
+        Err(e) => warn!(from = %old.display(), "cannot move the config left by glide: {e}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn an_old_config_moves_over_once() {
+        let root = std::env::temp_dir().join(format!("deskferry-adopt-{}", std::process::id()));
+        let (old, new) = (root.join("glide"), root.join("deskferry"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("key.der"), b"key").unwrap();
+        adopt_old_config(&new);
+        assert_eq!(std::fs::read(new.join("key.der")).unwrap(), b"key");
+        assert!(!old.exists());
+        std::fs::create_dir_all(&old).unwrap();
+        adopt_old_config(&new);
+        assert!(old.exists(), "a folder already in place is never replaced");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn arranging_one_peer_leaves_the_others_alone() {
-        let path = std::env::temp_dir().join(format!("glide-config-test-{}.toml", std::process::id()));
+        let path = std::env::temp_dir().join(format!("deskferry-config-test-{}.toml", std::process::id()));
         std::fs::write(
             &path,
             "name = \"goldengate\"\nrole = \"server\"\n\
@@ -309,7 +342,7 @@ mod tests {
 
     #[test]
     fn a_pause_is_remembered_and_defaults_to_on() {
-        let path = std::env::temp_dir().join(format!("glide-config-pause-{}.toml", std::process::id()));
+        let path = std::env::temp_dir().join(format!("deskferry-config-pause-{}.toml", std::process::id()));
         std::fs::write(
             &path,
             "name = \"goldengate\"\nrole = \"server\"\n\
@@ -327,7 +360,7 @@ mod tests {
 
     #[test]
     fn control_defaults_to_off_and_is_remembered() {
-        let path = std::env::temp_dir().join(format!("glide-config-control-{}.toml", std::process::id()));
+        let path = std::env::temp_dir().join(format!("deskferry-config-control-{}.toml", std::process::id()));
         std::fs::write(
             &path,
             "name = \"goldengate\"\nrole = \"server\"\n\
@@ -363,7 +396,7 @@ mod tests {
 
     #[test]
     fn pairing_adds_or_rekeys_and_forgetting_removes() {
-        let path = std::env::temp_dir().join(format!("glide-config-pair-{}.toml", std::process::id()));
+        let path = std::env::temp_dir().join(format!("deskferry-config-pair-{}.toml", std::process::id()));
         std::fs::write(
             &path,
             "name = \"goldengate\"\nrole = \"server\"\n[display]\nmode = \"extend\"\n\

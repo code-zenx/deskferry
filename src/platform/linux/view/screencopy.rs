@@ -9,7 +9,7 @@
 //!
 //! ponytail: a CPU copy of every frame (about 500 MB/s at 1080p60). Measured
 //! 2026-11-22 on anorak (i5-10500T), screen changing every frame at 1080p60:
-//! glide 32% of one core (half this copy, half the upload to the GPU) and
+//! deskferry 32% of one core (half this copy, half the upload to the GPU) and
 //! Hyprland 16% for its readback, about 4% of the machine; a still screen
 //! costs next to nothing. DMA-BUF straight into the encoder removes all three
 //! if that ever matters; the `capture_cost` test measures it again.
@@ -54,7 +54,7 @@ impl Capture {
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         let thread = std::thread::Builder::new()
-            .name("glide-capture".into())
+            .name("deskferry-capture".into())
             .spawn(move || session.run(&src, hz, &stopping))?;
         Ok(Self {
             stop,
@@ -281,7 +281,7 @@ impl Pool {
             );
         }
         let len = spec.stride as usize * spec.h as usize;
-        let raw = unsafe { libc::memfd_create(c"glide-capture".as_ptr(), libc::MFD_CLOEXEC) };
+        let raw = unsafe { libc::memfd_create(c"deskferry-capture".as_ptr(), libc::MFD_CLOEXEC) };
         if raw < 0 {
             bail!("memfd_create: {}", std::io::Error::last_os_error());
         }

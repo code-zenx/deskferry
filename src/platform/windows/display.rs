@@ -5,7 +5,7 @@
 //! ignored: the window simply goes fullscreen, and closes when the display
 //! goes away.
 //!
-//! GStreamer is optional on Windows. glide.exe delay-loads its DLLs (see
+//! GStreamer is optional on Windows. deskferry.exe delay-loads its DLLs (see
 //! `build.rs`), and nothing here touches GStreamer until `gstreamer()` has
 //! found and loaded it, so a machine without it still shares the keyboard,
 //! mouse and clipboard; it only cannot show or send video.
@@ -179,7 +179,7 @@ const SINK_WINDOW: &str = "Direct3D11 renderer";
 
 /// Make the sink's window seen, and above everything else.
 ///
-/// The sink opens its own window, and Windows applies the way glide itself
+/// The sink opens its own window, and Windows applies the way deskferry itself
 /// was started to the first window a process shows: started hidden (as a
 /// background daemon usually is), the display's window would stay hidden
 /// too. So for its first few seconds the window is shown again whenever it is

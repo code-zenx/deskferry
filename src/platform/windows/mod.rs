@@ -30,12 +30,12 @@ impl Platform for Windows {
     /// speak of.
     fn config_dir() -> PathBuf {
         let appdata = std::env::var_os("APPDATA").expect("APPDATA is not set");
-        PathBuf::from(appdata).join("glide")
+        PathBuf::from(appdata).join("deskferry")
     }
 
     fn status_path() -> PathBuf {
         let local = std::env::var_os("LOCALAPPDATA").unwrap_or_default();
-        PathBuf::from(local).join("glide").join("status")
+        PathBuf::from(local).join("deskferry").join("status")
     }
 
     /// %APPDATA% is already readable by this user (and administrators) only.

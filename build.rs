@@ -1,11 +1,11 @@
-//! Two jobs, both decided by the system glide is built for.
+//! Two jobs, both decided by the system deskferry is built for.
 //!
 //! - **Roles.** What a machine does follows from its system: the Mac runs the
 //!   menu bar app and hosts video; Linux and Windows show the extended display
 //!   and share their screen. The code says `#[cfg(video_client)]` rather than
 //!   listing the systems that happen to play that role today.
 //! - **GStreamer on Windows** is only needed for the extended display and
-//!   View Screen, and most machines do not have it. Linked normally, glide.exe
+//!   View Screen, and most machines do not have it. Linked normally, deskferry.exe
 //!   would refuse to start without its DLLs. Delay-loaded, they are only looked
 //!   for the first time a GStreamer function is called, which
 //!   `platform/windows/display.rs` does only after it has found GStreamer and

@@ -54,7 +54,7 @@ impl Platform for Linux {
         view::can_capture()
     }
 
-    /// SIGTERM too: systemd stopping or restarting glide.
+    /// SIGTERM too: systemd stopping or restarting deskferry.
     async fn stopped() {
         use tokio::signal::unix::{signal, SignalKind};
         match signal(SignalKind::terminate()) {
@@ -70,15 +70,15 @@ impl Platform for Linux {
 
     fn restart_service() {
         use std::process::Command;
-        let active = Command::new("systemctl").args(["--user", "is-active", "--quiet", "glide.service"]).status();
+        let active = Command::new("systemctl").args(["--user", "is-active", "--quiet", "deskferry.service"]).status();
         if active.is_ok_and(|s| s.success()) {
-            let restarted = Command::new("systemctl").args(["--user", "restart", "glide.service"]).status();
+            let restarted = Command::new("systemctl").args(["--user", "restart", "deskferry.service"]).status();
             if restarted.is_ok_and(|s| s.success()) {
-                println!("Restarted glide.service.");
+                println!("Restarted deskferry.service.");
                 return;
             }
         }
-        println!("Start glide to connect: `glide run` (or `systemctl --user restart glide.service`).");
+        println!("Start deskferry to connect: `deskferry run` (or `systemctl --user restart deskferry.service`).");
     }
 
     fn clipboard_changes() -> impl FnMut() -> bool + Send {
@@ -113,7 +113,7 @@ impl Platform for Linux {
     /// backend hands that straight to the compositor. Chromium ignores a
     /// dialog click that looks older than the dialog (its guard against
     /// accidental clicks), so Edge's "Add extension" button never worked
-    /// through glide. Wayland times are `CLOCK_MONOTONIC` in milliseconds,
+    /// through deskferry. Wayland times are `CLOCK_MONOTONIC` in milliseconds,
     /// wrapping at `u32`.
     fn stamp(mut event: Event) -> Event {
         use input_event::{KeyboardEvent, PointerEvent};

@@ -1,6 +1,6 @@
 #!/usr/bin/env swift
 //
-// Glide app icon generator. See contrib/ICON-THEME.md for the rules this
+// DeskFerry app icon generator. See contrib/ICON-THEME.md for the rules this
 // implements; this file is the reference implementation for that theme.
 //
 //   swift contrib/icon.swift <output.png> [size]      (size defaults to 1024)
@@ -56,7 +56,7 @@ func hex(_ v: Int) -> CGColor {
 
 // ---------------------------------------------------------------- theme
 
-// Per-project accent (ICON-THEME.md, "Colour"). Glide owns indigo, hue 250.
+// Per-project accent (ICON-THEME.md, "Colour"). DeskFerry owns indigo, hue 250.
 let accentTop = hex(0x9B86FF)
 let accentBottom = hex(0x6C4FE8)
 // The plate is a dark tile, so the accent is carried by the mark rather than
@@ -64,7 +64,7 @@ let accentBottom = hex(0x6C4FE8)
 let plateTop = hex(0x2A2A31)
 let plateBottom = hex(0x17171B)
 // The letter this project is known by.
-let letter = "G"
+let letter = "D"
 
 let plateInset = 100.0  // 824/1024 plate: the macOS dock grid
 let cornerRatio = 0.2237

@@ -1,4 +1,4 @@
-# What glide changed in this crate
+# What deskferry changed in this crate
 
 Vendored from `input-capture` 0.4.0 (GPL-3.0, from lan-mouse). Six changes:
 
@@ -64,7 +64,7 @@ which went stale when keys were let go after a release.
 
 ## X11 watches an edge instead of capturing
 
-Upstream's X11 backend was a stub that refused to start. A glide client only
+Upstream's X11 backend was a stub that refused to start. A deskferry client only
 needs to know when the cursor the server drives reaches the edge leading back,
 so `x11.rs` polls `XQueryPointer` at 100 Hz and reports `Begin` once per arrival
 at an armed edge of the root window. `release()` steps the cursor 2 px back off
@@ -75,7 +75,7 @@ an X11 server. Added for `nullbyte` (Kali, Xfce).
 
 `create()` gives each backend `BACKEND_PATIENCE` (5 s) to start. Hyprland has no
 InputCapture portal, and the libei backend's portal request is never answered
-there, so without a limit the first backend hung glide's input session forever
+there, so without a limit the first backend hung deskferry's input session forever
 on anorak (no input, no `Caps`). Now it falls through to layer-shell.
 
 ## The macOS key map is public

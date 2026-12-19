@@ -29,7 +29,7 @@ pub fn watch(changed: Arc<AtomicBool>) -> Result<()> {
     let device = manager.get_data_device(&seat, &qh, ());
     let mut state = State { changed, offer: None };
     queue.roundtrip(&mut state)?;
-    std::thread::Builder::new().name("glide-clipboard".into()).spawn(move || {
+    std::thread::Builder::new().name("deskferry-clipboard".into()).spawn(move || {
         // Owned here so the device, and the connection behind it, live as long
         // as the thread does.
         let _kept = (conn, manager, device);

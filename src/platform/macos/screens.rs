@@ -2,12 +2,12 @@
 
 use crate::screens::Screen;
 
-/// The vendor number glide's own virtual display reports, so it can be told
-/// apart from a real monitor.
-const GLIDE_VENDOR: u32 = 0x676c;
+/// The vendor number DeskFerry's own virtual display reports ("df"), so it can
+/// be told apart from a real monitor.
+pub(super) const OWN_VENDOR: u32 = 0x6466;
 
 /// The screens attached to this machine, left to right as the system sees them.
-/// Leaves out glide's own virtual display: it stands in for the peer's screen,
+/// Leaves out deskferry's own virtual display: it stands in for the peer's screen,
 /// and counting it would renumber the real displays the config refers to.
 pub fn local() -> Vec<Screen> {
     use objc2_core_foundation::CGRect;
@@ -26,7 +26,7 @@ pub fn local() -> Vec<Screen> {
     }
     ids.iter()
         .take(found as usize)
-        .filter(|&&id| unsafe { CGDisplayVendorNumber(id) } != GLIDE_VENDOR)
+        .filter(|&&id| unsafe { CGDisplayVendorNumber(id) } != OWN_VENDOR)
         .enumerate()
         .map(|(i, &id)| {
             let bounds = unsafe { CGDisplayBounds(id) };

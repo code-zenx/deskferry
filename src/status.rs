@@ -1,4 +1,4 @@
-//! A small file the daemon keeps current so anything else — `glide status`, the
+//! A small file the daemon keeps current so anything else — `deskferry status`, the
 //! macOS menu bar, a waybar module — can show what is happening without talking
 //! to the daemon or costing it a thread.
 
@@ -174,17 +174,17 @@ impl State {
     pub fn tooltip(&self) -> String {
         let rtt = self.rtt_ms().map_or("no samples yet".into(), |r| format!("{r:.2} ms round trip"));
         if self.denied {
-            return "glide: grant Input Monitoring and Device Control to Glide, then restart it".into();
+            return "deskferry: grant Input Monitoring and Device Control to DeskFerry, then restart it".into();
         }
         if self.paused() {
-            return format!("glide: {} is paused", self.peer());
+            return format!("deskferry: {} is paused", self.peer());
         }
         match self.mode().as_str() {
-            "sending" => format!("glide: controlling {}, {rtt}", self.peer()),
-            "receiving" => format!("glide: {} is controlling this machine, {rtt}", self.peer()),
-            "local" => format!("glide: linked to {}, input is local, {rtt}", self.peer()),
-            "off" => format!("glide: turned off by {}", self.peer()),
-            _ => "glide: no peer connected".into(),
+            "sending" => format!("deskferry: controlling {}, {rtt}", self.peer()),
+            "receiving" => format!("deskferry: {} is controlling this machine, {rtt}", self.peer()),
+            "local" => format!("deskferry: linked to {}, input is local, {rtt}", self.peer()),
+            "off" => format!("deskferry: turned off by {}", self.peer()),
+            _ => "deskferry: no peer connected".into(),
         }
     }
 
@@ -193,7 +193,7 @@ impl State {
     /// same rounded square the Mac shows in its menu bar. `peers` lists every
     /// peer for a popover.
     pub fn json(&self, badge: bool) -> String {
-        let text = if badge { "G".to_string() } else { self.summary() };
+        let text = if badge { "D".to_string() } else { self.summary() };
         let peers: Vec<String> = self
             .peers
             .iter()
@@ -544,7 +544,7 @@ mod tests {
     #[test]
     fn the_badge_is_just_the_letter() {
         let state = one("sending", Some(2.0), false);
-        assert!(state.json(true).contains(r#""text":"G""#), "{}", state.json(true));
+        assert!(state.json(true).contains(r#""text":"D""#), "{}", state.json(true));
         assert!(state.json(false).contains("mybox"), "{}", state.json(false));
         // A denied machine says so through the class, whatever the mode is.
         let denied = State { denied: true, ..state };
@@ -563,7 +563,7 @@ mod tests {
 
     #[test]
     fn going_offline_ends_the_flow_with_that_peer() {
-        let status = Status::at(std::env::temp_dir().join(format!("glide-status-test-{}", std::process::id())));
+        let status = Status::at(std::env::temp_dir().join(format!("deskferry-status-test-{}", std::process::id())));
         status.set(|s| {
             s.flow = "sending".into();
             s.active = "anton".into();

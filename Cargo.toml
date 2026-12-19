@@ -1,5 +1,5 @@
 [package]
-name = "glide"
+name = "deskferry"
 version = "0.1.0"
 edition = "2021"
 description = "Share one keyboard and mouse between a Mac and a Linux box over the LAN"
@@ -15,7 +15,7 @@ futures = "0.3"
 # nullbyte's Xfce, macOS natively. The remote-desktop portal is dead weight.
 # Forked: upstream puts a capture barrier on the union of every display, so a
 # peer can only sit off the outermost screen. vendor/ adds a per-display
-# barrier. See vendor/input-capture/GLIDE-CHANGES.md.
+# barrier. See vendor/input-capture/DESKFERRY-CHANGES.md.
 input-capture = { path = "vendor/input-capture", default-features = false, features = ["libei", "layer_shell", "x11"] }
 input-emulation = { version = "0.4", default-features = false, features = ["wlroots", "libei", "x11"] }
 input-event = "0.4"
@@ -53,7 +53,7 @@ wayland-protocols-wlr = { version = "=0.3.12", features = ["client"] }
 
 [target.'cfg(windows)'.dependencies]
 # All three are already in the tree through arboard and input-capture;
-# naming them here only lets glide reach the parts it needs.
+# naming them here only lets deskferry reach the parts it needs.
 # Reads the registered "PNG" clipboard format as raw bytes, the Windows
 # counterpart of asking Wayland for image/png.
 clipboard-win = "5"
@@ -72,7 +72,7 @@ windows = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 # Extended display and View Screen, as on Linux. Optional at run time: the
-# DLLs are delay-loaded (build.rs), so glide runs without GStreamer installed.
+# DLLs are delay-loaded (build.rs), so deskferry runs without GStreamer installed.
 gstreamer = "0.25"
 gstreamer-app = "0.25"
 

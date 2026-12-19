@@ -60,13 +60,13 @@ pub(super) fn virtual_display(screen: ScreenMode, hidpi: bool, queue: &DispatchQ
     unsafe {
         let descriptor: Retained<AnyObject> = msg_send![class(c"CGVirtualDisplayDescriptor")?, new];
         let _: () = msg_send![&descriptor, setDispatchQueue: queue];
-        let _: () = msg_send![&descriptor, setName: &*NSString::from_str("Glide")];
+        let _: () = msg_send![&descriptor, setName: &*NSString::from_str("DeskFerry")];
         let _: () = msg_send![&descriptor, setMaxPixelsWide: max_w];
         let _: () = msg_send![&descriptor, setMaxPixelsHigh: max_h];
         let size = CGSize::new(screen.w as f64 * MM_PER_PIXEL, screen.h as f64 * MM_PER_PIXEL);
         let _: () = msg_send![&descriptor, setSizeInMillimeters: size];
         // Stable IDs, so macOS remembers where this screen was arranged.
-        let _: () = msg_send![&descriptor, setVendorID: 0x676c_u32];
+        let _: () = msg_send![&descriptor, setVendorID: super::super::screens::OWN_VENDOR];
         let _: () = msg_send![&descriptor, setProductID: 0x6964_u32];
         let _: () = msg_send![&descriptor, setSerialNum: 1_u32];
 
@@ -246,7 +246,7 @@ mod tests {
             fn CGDisplayBounds(display: u32) -> objc2_core_foundation::CGRect;
         }
         let before = Os::screens();
-        let queue = DispatchQueue::new("dev.glide.test", DispatchQueueAttr::SERIAL);
+        let queue = DispatchQueue::new("dev.deskferry.test", DispatchQueueAttr::SERIAL);
         let (display, id) = virtual_display(ScreenMode { w: 1920, h: 1080, hz: 60 }, true, &queue).unwrap();
         std::thread::sleep(Duration::from_secs(1));
         assert!(unsafe { CGDisplayIsActive(id) }, "the display never came up");
@@ -256,7 +256,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(500));
         let points = unsafe { CGDisplayBounds(id) }.size;
         assert_eq!((points.width, points.height), (1920.0, 1080.0), "HiDPI still looks like the monitor's size");
-        assert_eq!(Os::screens(), before, "glide's own display must not count as a real one");
+        assert_eq!(Os::screens(), before, "deskferry's own display must not count as a real one");
         drop(display);
         let dropped = std::time::Instant::now();
         let listed = || {

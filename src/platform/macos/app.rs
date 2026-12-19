@@ -1,5 +1,5 @@
 //! The Mac app: the daemon on a thread of its own and the menu bar on the
-//! main thread. Plus `glide snapshot`, which draws the Arrange window to a PNG.
+//! main thread. Plus `deskferry snapshot`, which draws the Arrange window to a PNG.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,10 +13,10 @@ use crate::{link, load, pair, screens, status, Side};
 /// The app has no terminal to print to, so it keeps a log where a person can
 /// actually find it.
 pub fn log_file() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|home| Path::new(&home).join("Library/Logs/Glide.log"))
+    std::env::var_os("HOME").map(|home| Path::new(&home).join("Library/Logs/DeskFerry.log"))
 }
 
-/// `glide app`: what a bare `glide` and the app bundle run.
+/// `deskferry app`: what a bare `deskferry` and the app bundle run.
 pub fn run(path: PathBuf) -> Result<()> {
     let config = load(&path)?;
     let identity = link::Identity::load_or_create(&Os::config_dir())?;
@@ -36,7 +36,7 @@ pub fn run(path: PathBuf) -> Result<()> {
     Ok(())
 }
 
-/// `glide snapshot`: draw the arrange window to a PNG.
+/// `deskferry snapshot`: draw the arrange window to a PNG.
 pub fn snapshot(path: PathBuf, out: &Path, side: &str) -> Result<()> {
     let config = load(&path)?;
     anyhow::ensure!(!config.peers.is_empty(), "no peers in the config");

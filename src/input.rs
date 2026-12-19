@@ -307,7 +307,7 @@ mod tests {
         };
         let peers: Vec<Peer> = (0..count).map(peer).collect();
         let role = if server { Role::Server } else { Role::Client };
-        let status = std::env::temp_dir().join(format!("glide-input-test-{}-{server}-{count}", std::process::id()));
+        let status = std::env::temp_dir().join(format!("deskferry-input-test-{}-{server}-{count}", std::process::id()));
         Session {
             names: peers.iter().map(|p| p.name.clone()).collect(),
             gone: vec![false; count],

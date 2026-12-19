@@ -53,7 +53,7 @@ unsafe extern "C" {
 
 /// AVQueuedSampleBufferRenderingStatusFailed.
 const FAILED: isize = 2;
-/// The app's main thread answers at once. Without the app (`glide run`)
+/// The app's main thread answers at once. Without the app (`deskferry run`)
 /// nothing runs it, and waiting longer would not help.
 const MAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -93,7 +93,7 @@ impl Screen {
         });
         let layer = rx
             .recv_timeout(MAIN_TIMEOUT)
-            .map_err(|_| anyhow!("nothing to draw a window with: run Glide.app"))?
+            .map_err(|_| anyhow!("nothing to draw a window with: run DeskFerry.app"))?
             .map_err(|why| anyhow!(why))?;
         Ok(Self {
             layer,
@@ -148,7 +148,7 @@ pub async fn follow(
     if let Err(e) = receive(&net, &peer, device).await {
         tracing::warn!(peer = %peer.name, "view ended: {e:#}");
         Os::notify(
-            &format!("Glide stopped viewing {}", peer.name),
+            &format!("DeskFerry stopped viewing {}", peer.name),
             &format!("{e:#}"),
         );
         let _ = control.send(crate::input::Control::View(None));
@@ -201,7 +201,7 @@ fn open_window(mtm: MainThreadMarker, device: Device) -> Result<Layer> {
         )
     };
     unsafe { window.setReleasedWhenClosed(false) };
-    window.setTitle(&NSString::from_str(&format!("{} — Glide", device.peer)));
+    window.setTitle(&NSString::from_str(&format!("{} — DeskFerry", device.peer)));
     window.setBackgroundColor(Some(&NSColor::blackColor()));
     // Fullscreen in a Space of its own, so swiping, Mission Control and
     // Cmd+Tab can leave it and come back.

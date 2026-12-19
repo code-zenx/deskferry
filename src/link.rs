@@ -52,14 +52,14 @@ pub(crate) use wire::write_frame;
 use trust::{hex, parse_fingerprint};
 use wire::{bulk, datagrams, frames, ping_loop, write_loop};
 
-const ALPN: &[u8] = b"glide/0";
-const VIDEO_ALPN: &[u8] = b"glide-video/0";
+const ALPN: &[u8] = b"deskferry/0";
+const VIDEO_ALPN: &[u8] = b"deskferry-video/0";
 /// View Screen: the Mac dials the peer, and the peer streams its screen and
 /// sound back. Bumped to /1 when sound gained Opus: a build that
 /// cannot read it then fails at connect, not mid-stream.
-const VIEW_ALPN: &[u8] = b"glide-view/1";
-/// `glide join`: a machine that is not trusted yet, presenting an invite.
-const PAIR_ALPN: &[u8] = b"glide-pair/0";
+const VIEW_ALPN: &[u8] = b"deskferry-view/1";
+/// `deskferry join`: a machine that is not trusted yet, presenting an invite.
+const PAIR_ALPN: &[u8] = b"deskferry-pair/0";
 /// Close code for "this server switched you off". The client stops dialing
 /// and shows it; the server dials again when switched back on.
 pub const OFF: u32 = 1;
@@ -101,7 +101,7 @@ pub async fn run(
     control: UnboundedSender<crate::input::Control>,
 ) -> Result<()> {
     let endpoint = net.endpoint;
-    info!(listen = %config.listen, name = %config.name, role = ?config.role, "glide up");
+    info!(listen = %config.listen, name = %config.name, role = ?config.role, "deskferry up");
 
     // Both machines dial each other; whichever connection lands first is the
     // one that gets used. One end being firewalled costs nothing this way.
@@ -162,7 +162,7 @@ pub async fn run(
     Ok(())
 }
 
-/// On Ctrl+C, or SIGTERM on Linux (systemd stopping or restarting glide),
+/// On Ctrl+C, or SIGTERM on Linux (systemd stopping or restarting deskferry),
 /// close every link with a goodbye. Killed silently, this machine would leave
 /// its peers holding a dead link until the 10 s idle timeout. Closing the
 /// endpoint ends `run`'s accept loop, so `run` returns once the goodbyes are
@@ -279,7 +279,7 @@ async fn dial_loop(
 async fn dial(endpoint: &Endpoint, peer: &Peer) -> Result<Connection> {
     let mut last = anyhow!("peer {} has no addresses", peer.name);
     for addr in &peer.addrs {
-        match endpoint.connect(*addr, "glide")?.await {
+        match endpoint.connect(*addr, "deskferry")?.await {
             Ok(conn) => return Ok(conn),
             Err(e) => last = anyhow!("{addr}: {e}"),
         }

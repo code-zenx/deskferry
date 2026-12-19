@@ -31,7 +31,7 @@ impl Identity {
             let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(std::fs::read(&key_path)?));
             return Ok(Self { cert, key });
         }
-        let generated = rcgen::generate_simple_self_signed(vec!["glide".to_string()])?;
+        let generated = rcgen::generate_simple_self_signed(vec!["deskferry".to_string()])?;
         let cert = generated.cert.der().to_vec();
         let key = generated.key_pair.serialize_der();
         std::fs::create_dir_all(dir)?;
@@ -185,7 +185,7 @@ impl Net {
         for addr in &peer.addrs {
             match self
                 .endpoint
-                .connect_with(config.clone(), *addr, "glide")?
+                .connect_with(config.clone(), *addr, "deskferry")?
                 .await
             {
                 Ok(conn) => return Ok(conn),
@@ -298,7 +298,7 @@ pub(crate) fn loopback(dir: &Path) -> Result<(Net, Net, Peer)> {
     Ok((listener, dialer, peer))
 }
 
-/// What `glide join` dials with: its own certificate, the server pinned to the
+/// What `deskferry join` dials with: its own certificate, the server pinned to the
 /// fingerprint in the invite, the pairing ALPN, and a throwaway port so a
 /// daemon already running here keeps its own.
 pub fn pair_endpoint(identity: &Identity, server: Peer) -> Result<Endpoint> {

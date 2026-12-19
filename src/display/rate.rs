@@ -7,7 +7,7 @@
 //!
 //! Two signals say the link is full: the round trip growing past the
 //! quietest one seen (a queue is building somewhere on the path), and the
-//! slot dropping frames (the queue is already in glide's own send buffer).
+//! slot dropping frames (the queue is already in deskferry's own send buffer).
 //! Either cuts the bitrate; a calm spell grows it back towards the ceiling.
 //!
 //! Changes are few and coarse on purpose: VideoToolbox takes a new rate for

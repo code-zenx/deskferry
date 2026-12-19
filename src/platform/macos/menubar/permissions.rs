@@ -1,4 +1,4 @@
-//! Asking macOS for the input permissions glide needs, and opening the
+//! Asking macOS for the input permissions deskferry needs, and opening the
 //! System Settings pane where they are granted.
 
 use std::ffi::c_void;
