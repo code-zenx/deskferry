@@ -35,37 +35,46 @@ use crate::proto::ScreenMode;
 
 /// HEVC on the media engine, tuned for latency over everything else: real
 /// time, no B-frames, no frames held back, keyframes only when asked for.
-pub(super) fn encoder(screen: ScreenMode, bitrate: u32, slot: &Arc<Slot>) -> Result<CFRetained<VTCompressionSession>> {
+///
+/// Low-latency rate control is asked for first; an encoder that refuses it
+/// still runs, rather than leaving the display dark. (TailRemote falls back
+/// the same way.)
+pub(super) fn encoder(screen: ScreenMode, slot: &Arc<Slot>) -> Result<CFRetained<VTCompressionSession>> {
     let yes: &CFType = CFBoolean::new(true);
-    let spec = CFDictionary::<CFString, CFType>::from_slices(
-        &[
-            unsafe { kVTVideoEncoderSpecification_EnableLowLatencyRateControl },
-            unsafe { kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder },
-        ],
-        &[yes, yes],
-    );
-    let mut raw: *mut VTCompressionSession = null_mut();
-    let status = unsafe {
-        VTCompressionSession::create(
-            None,
-            screen.w as i32,
-            screen.h as i32,
-            kCMVideoCodecType_HEVC,
-            Some(spec.as_opaque()),
-            None,
-            None,
-            Some(encoded),
-            Arc::as_ptr(slot) as *mut c_void,
-            NonNull::from(&mut raw),
-        )
-    };
-    let session = NonNull::new(raw)
-        .filter(|_| status == 0)
-        .map(|raw| unsafe { CFRetained::from_raw(raw) })
+    let hardware = unsafe { kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder };
+    let low_latency = unsafe { kVTVideoEncoderSpecification_EnableLowLatencyRateControl };
+    let specs = [
+        CFDictionary::<CFString, CFType>::from_slices(&[low_latency, hardware], &[yes, yes]),
+        CFDictionary::<CFString, CFType>::from_slices(&[hardware], &[yes]),
+    ];
+    let mut status = 0;
+    let session = specs
+        .iter()
+        .find_map(|spec| {
+            let mut raw: *mut VTCompressionSession = null_mut();
+            status = unsafe {
+                VTCompressionSession::create(
+                    None,
+                    screen.w as i32,
+                    screen.h as i32,
+                    kCMVideoCodecType_HEVC,
+                    Some(spec.as_opaque()),
+                    None,
+                    None,
+                    Some(encoded),
+                    Arc::as_ptr(slot) as *mut c_void,
+                    NonNull::from(&mut raw),
+                )
+            };
+            if status != 0 {
+                tracing::debug!(status, "the encoder refused a specification, trying the next");
+            }
+            NonNull::new(raw).filter(|_| status == 0).map(|raw| unsafe { CFRetained::from_raw(raw) })
+        })
         .ok_or_else(|| anyhow!("cannot create the HEVC encoder (status {status})"))?;
 
     let no: &CFType = CFBoolean::new(false);
-    let rate = CFNumber::new_i32(bitrate as i32);
+    let rate = CFNumber::new_i32(slot.ceiling() as i32);
     let fps = CFNumber::new_i32(screen.hz as i32);
     // Never on a timer: a reliable stream only needs one after a drop.
     let key_interval = CFNumber::new_i32(i32::MAX);
@@ -94,6 +103,15 @@ pub(super) fn encoder(screen: ScreenMode, bitrate: u32, slot: &Arc<Slot>) -> Res
         }
     }
     Ok(session)
+}
+
+/// Takes effect from the next frame: VideoToolbox changes rate mid-stream.
+pub(super) fn set_bitrate(session: &VTCompressionSession, bps: u32) {
+    let rate = CFNumber::new_i32(bps as i32);
+    let status = unsafe { VTSessionSetProperty(session, kVTCompressionPropertyKey_AverageBitRate, Some(&rate)) };
+    if status != 0 {
+        tracing::debug!(status, bps, "encoder declined a new bitrate");
+    }
 }
 
 pub(super) fn force_key() -> CFRetained<CFDictionary<CFString, CFType>> {

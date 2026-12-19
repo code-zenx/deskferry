@@ -243,6 +243,11 @@ same name.
 - [Barrier](https://github.com/debauchee/barrier) for the idea of a server and a client.
 - [lan-mouse](https://github.com/feschber/lan-mouse) for the input capture and
   emulation code glide is built on.
+- [TailRemote](https://github.com/LewisOrton/tailremote) by Lewis Orton for
+  the video ideas glide borrows, written anew in Rust: turning the
+  encoder's bitrate down when the network fills instead of dropping frames,
+  spacing out keyframe requests, and falling back when the Mac encoder
+  refuses low-latency mode.
 
 ## License
 

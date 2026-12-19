@@ -14,7 +14,10 @@
 //! Video never shares a connection with input. It rides a connection of its
 //! own (see `link.rs`), and the sender keeps at most one frame waiting: when it
 //! falls behind it throws frames away and asks the encoder for a keyframe,
-//! trading one stuttered frame for latency that never builds up.
+//! trading one stuttered frame for latency that never builds up. It also
+//! turns the encoder's bitrate down while the network is full and back up
+//! once it is calm (`rate.rs`), so falling behind is rare in the first place.
+//! `bitrate_mbps` is the ceiling.
 
 use quinn::Connection;
 use serde::{Deserialize, Serialize};
@@ -24,6 +27,7 @@ use crate::proto::Msg;
 #[cfg(video_client)]
 mod client;
 mod frames;
+mod rate;
 mod rules;
 #[cfg(video_host)]
 mod server;

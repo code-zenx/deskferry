@@ -40,7 +40,7 @@ mod virtual_display;
 use crate::display::Slot;
 use crate::proto::ScreenMode;
 use crate::Side;
-use hevc::{encoder, force_key};
+use hevc::{encoder, force_key, set_bitrate};
 use virtual_display::{arrange, use_hidpi, virtual_display};
 
 /// '420v': the encoder's own input format, so nothing converts in between.
@@ -70,7 +70,7 @@ pub struct Capture {
 }
 
 impl Capture {
-    pub fn start(screen: ScreenMode, place: Place, hidpi: bool, bitrate: u32, slot: Arc<Slot>) -> Result<Self> {
+    pub fn start(screen: ScreenMode, place: Place, hidpi: bool, slot: Arc<Slot>) -> Result<Self> {
         if !unsafe { CGPreflightScreenCaptureAccess() } {
             // Adds Glide to the Screen Recording list and asks, once.
             unsafe { CGRequestScreenCaptureAccess() };
@@ -79,7 +79,7 @@ impl Capture {
         let (ready, started) = mpsc::channel();
         let (stop, stopped) = mpsc::channel::<()>();
         let thread = std::thread::Builder::new().name("glide-display".into()).spawn(move || {
-            match Running::new(screen, place, hidpi, bitrate, slot) {
+            match Running::new(screen, place, hidpi, slot) {
                 Ok(running) => {
                     let _ = ready.send(Ok(()));
                     let _ = stopped.recv();
@@ -120,7 +120,7 @@ struct Running {
 }
 
 impl Running {
-    fn new(screen: ScreenMode, place: Place, hidpi: bool, bitrate: u32, slot: Arc<Slot>) -> Result<Self> {
+    fn new(screen: ScreenMode, place: Place, hidpi: bool, slot: Arc<Slot>) -> Result<Self> {
         let queue = DispatchQueue::new("dev.glide.display", DispatchQueueAttr::SERIAL);
         let (display, id) = virtual_display(screen, hidpi, &queue)?;
         // Blurrier or misplaced is still usable, so these are logged, not fatal.
@@ -133,7 +133,7 @@ impl Running {
             tracing::warn!("cannot place the virtual display: {e}");
         }
         let shared = shareable(id)?;
-        let session = encoder(screen, bitrate, &slot)?;
+        let session = encoder(screen, &slot)?;
 
         let filter = unsafe {
             SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &shared, &NSArray::new())
@@ -267,6 +267,9 @@ impl Sink {
             return;
         }
         let Some(image) = (unsafe { sample.image_buffer() }) else { return };
+        if let Some(bps) = self.slot.take_bitrate() {
+            set_bitrate(&self.session, bps);
+        }
         let options = self.slot.take_key_request().then(|| self.force_key.as_opaque());
         let status = unsafe {
             self.session.encode_frame(
@@ -305,10 +308,10 @@ mod tests {
     #[test]
     #[ignore]
     fn a_virtual_display_streams_hevc() {
-        let slot = Arc::new(Slot::default());
+        let slot = Arc::new(Slot::new(20_000_000));
         let screen = ScreenMode { w: 1920, h: 1080, hz: 60 };
         let place = Place { side: Side::Top, display: Some(1) };
-        let capture = Capture::start(screen, place, true, 20_000_000, slot.clone()).expect("start");
+        let capture = Capture::start(screen, place, true, slot.clone()).expect("start");
         let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
         let frame = runtime
             .block_on(async { tokio::time::timeout(Duration::from_secs(5), slot.pop()).await })

@@ -277,11 +277,15 @@ pub async fn share(links: Arc<Links>, mut events: UnboundedReceiver<Event>) {
 /// nothing older than about this many chunks.
 #[cfg(video_client)]
 const SOUND_QUEUE: usize = 8;
+/// The most the shared screen gets, in bits per second; less while the
+/// network is behind.
+#[cfg(video_client)]
+const BITRATE: u32 = 30_000_000;
 
 #[cfg(video_client)]
 fn start(screen: &Screen, conn: Connection) -> Result<Sharing> {
     conn.set_send_window(crate::link::VIDEO_SEND_WINDOW);
-    let slot = Arc::new(crate::display::Slot::default());
+    let slot = Arc::new(crate::display::Slot::new(BITRATE));
     let video = screen.encode(slot.clone())?;
     let (chunks, queued) = tokio::sync::mpsc::channel(SOUND_QUEUE);
     // Without sound the view still works; the sound stream then just ends.
@@ -304,7 +308,7 @@ fn start(screen: &Screen, conn: Connection) -> Result<Sharing> {
 async fn send_video(conn: Connection, slot: Arc<crate::display::Slot>) {
     let sent: Result<()> = async {
         let mut send = open_stream(&conn, VIDEO).await?;
-        crate::display::send_frames(&mut send, &slot).await
+        crate::display::send_frames(&conn, &mut send, &slot).await
     }
     .await;
     if let Err(e) = sent {

@@ -31,12 +31,10 @@ mod screencopy;
 const HEADLESS: &str = "GLIDE";
 /// The null sink whose monitor is recorded.
 const SINK: &str = "glide_view";
-const BITRATE_KBPS: &str = "30000";
 /// X11 has no refresh rate to ask Hyprland for.
 const X11_HZ: u32 = 60;
 /// What each encoder is asked for, where it has the setting at all.
-const TUNING: [(&str, &str); 3] = [
-    ("bitrate", BITRATE_KBPS),
+const TUNING: [(&str, &str); 2] = [
     ("b-frames", "0"),
     ("target-usage", "7"),
 ];
@@ -230,6 +228,7 @@ impl Encoder {
                 enc.set_property_from_str(name, value);
             }
         }
+        set_bitrate(&enc, slot.ceiling());
         appsink(&pipeline)?.set_callbacks(frames_into(slot, enc));
         super::display::watch(&pipeline);
         pipeline.set_state(gst::State::Playing)?;
@@ -260,9 +259,17 @@ impl Drop for Encoder {
     }
 }
 
-/// Each encoded frame into the slot. A keyframe asked for (a new receiver, or
-/// one that fell behind) is asked of the encoder here, the next time it
-/// hands a frame over.
+/// Every encoder here counts in kbit/s. Some (`vah264enc`) restart their GOP
+/// for a new rate, which costs a keyframe: `Rate` changes it rarely for that.
+fn set_bitrate(enc: &gst::Element, bps: u32) {
+    if enc.find_property("bitrate").is_some() {
+        enc.set_property_from_str("bitrate", &(bps / 1000).to_string());
+    }
+}
+
+/// Each encoded frame into the slot. A keyframe or a new bitrate asked for (a
+/// new receiver, or one that fell behind) is passed to the encoder here, the
+/// next time it hands a frame over.
 fn frames_into(slot: Arc<Slot>, enc: gst::Element) -> gst_app::AppSinkCallbacks {
     gst_app::AppSinkCallbacks::builder()
         .new_sample(move |sink| {
@@ -275,6 +282,9 @@ fn frames_into(slot: Arc<Slot>, enc: gst::Element) -> gst_app::AppSinkCallbacks 
                 .as_slice()
                 .to_vec();
             slot.push(Frame { key, data });
+            if let Some(bps) = slot.take_bitrate() {
+                set_bitrate(&enc, bps);
+            }
             if slot.take_key_request() {
                 let ask = gst::Structure::builder("GstForceKeyUnit")
                     .field("all-headers", true)
