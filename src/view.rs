@@ -236,9 +236,7 @@ pub async fn share(links: Arc<Links>, mut events: UnboundedReceiver<Event>) {
                 // The old one goes first: it may hold the headless monitor
                 // and the null sink the new one is about to make.
                 sharing = None;
-                // Only Linux's screen has something to undo when dropped.
-                #[cfg_attr(windows, allow(clippy::drop_non_drop))]
-                drop(screen.take());
+                screen.take();
                 let prepared = tokio::task::spawn_blocking(Screen::prepare)
                     .await
                     .unwrap_or_else(|e| Err(e.into()));

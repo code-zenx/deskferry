@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use ::windows::Win32::Foundation::ERROR_NO_DATA;
 use anyhow::Context;
 use futures::Stream;
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
@@ -28,14 +29,24 @@ pub fn listen(path: PathBuf) -> anyhow::Result<impl Stream<Item = io::Result<Nam
         .create(&name)
         .with_context(|| format!("cannot listen on {} (is glide already running?)", path.display()))?;
     info!(path = %path.display(), "control pipe ready");
-    Ok(futures::stream::try_unfold(first, move |waiting| {
+    Ok(futures::stream::try_unfold(first, move |mut waiting| {
         let name = name.clone();
         async move {
-            waiting.connect().await?;
-            let next = ServerOptions::new().reject_remote_clients(true).create(&name)?;
-            Ok(Some((waiting, next)))
+            // A client that connected and hung up before we got to it fails
+            // only its own instance: replace that one and keep listening.
+            while let Err(e) = waiting.connect().await {
+                if e.raw_os_error() != Some(ERROR_NO_DATA.0 as i32) {
+                    return Err(e);
+                }
+                waiting = instance(&name)?;
+            }
+            Ok(Some((waiting, instance(&name)?)))
         }
     }))
+}
+
+fn instance(name: &OsString) -> io::Result<NamedPipeServer> {
+    ServerOptions::new().reject_remote_clients(true).create(name)
 }
 
 pub fn connect(path: &Path) -> io::Result<std::fs::File> {

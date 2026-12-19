@@ -19,9 +19,14 @@ pub fn status_path() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache/glide/status")
 }
 
+/// Made 0600 from the start, so the key is never readable by others, not even
+/// for a moment. `set_permissions` covers a file that was already there.
 pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    std::fs::write(path, bytes)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    file.write_all(bytes)
 }
 
 pub fn control_path() -> PathBuf {
@@ -85,6 +90,17 @@ pub fn local_ipv4s() -> Vec<Ipv4Addr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_private_file_is_only_ever_this_users() {
+        let path = std::env::temp_dir().join(format!("glide-private-{}", std::process::id()));
+        std::fs::write(&path, b"old").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&path, b"key").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode, std::fs::read(&path).unwrap()), (0o600, b"key".to_vec()));
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn the_socket_lives_in_the_runtime_dir() {
