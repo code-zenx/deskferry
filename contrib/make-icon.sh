@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Build contrib/Glide.icns from contrib/icon.swift. Idempotent: rerun at will.
+# Build contrib/DeskFerry.icns from contrib/icon.swift. Idempotent: rerun at will.
 set -euo pipefail
 
 contrib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-out="$contrib/Glide.icns"
+out="$contrib/DeskFerry.icns"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-iconset="$tmp/Glide.iconset"
+iconset="$tmp/DeskFerry.iconset"
 mkdir -p "$iconset"
 
 # Each slot is rendered from the vector source at its own pixel size rather

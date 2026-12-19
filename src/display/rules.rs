@@ -9,7 +9,7 @@ use crate::proto::{ScreenMode, Show};
 /// What the server does next, decided apart from the frameworks so the rules
 /// can be tested without a screen.
 #[derive(Debug, PartialEq)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(video_host), allow(dead_code))]
 pub(super) enum Step {
     Ask(Show),
     Start(ScreenMode),
@@ -20,10 +20,10 @@ pub(super) enum Step {
 
 /// A link that blips must not throw every window off the virtual display, so a
 /// running display outlives its link by this long.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(video_host), allow(dead_code))]
 pub(super) const GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(video_host), allow(dead_code))]
 pub(super) struct Host {
     pub(super) mode: Mode,
     pub(super) linked: bool,
@@ -31,7 +31,7 @@ pub(super) struct Host {
     pub(super) running: Option<ScreenMode>,
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(video_host), allow(dead_code))]
 impl Host {
     fn ask(&self) -> Step {
         Step::Ask(match self.mode {

@@ -34,7 +34,7 @@ impl Default for DummyInputCapture {
 
 #[async_trait]
 impl Capture for DummyInputCapture {
-    /// glide: this backend has no per-display barrier; the setting is ignored.
+    /// deskferry: this backend has no per-display barrier; the setting is ignored.
     async fn restrict_to_display(&mut self, _index: Option<usize>) {}
     async fn create(&mut self, _pos: Position) -> Result<(), CaptureError> {
         Ok(())

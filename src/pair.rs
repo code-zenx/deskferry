@@ -1,6 +1,6 @@
 //! Adding a device with one paste. The server makes an invite — its name,
 //! addresses, certificate fingerprint and a one-time secret — and shows it as
-//! a `glide join …` command. Run on the new machine, that command dials the
+//! a `deskferry join …` command. Run on the new machine, that command dials the
 //! server with the invite's fingerprint pinned and presents the secret; the
 //! server checks it and adds the newcomer's own certificate to its peers.
 //!
@@ -9,7 +9,7 @@
 //! once, and expires after ten minutes. A newcomer's fingerprint is taken from
 //! its TLS certificate, never from anything it says.
 
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -20,11 +20,12 @@ use tokio::sync::mpsc::UnboundedSender;
 use tracing::{info, warn};
 
 use crate::link::Links;
+use crate::platform::{Os, Platform};
 use crate::status::Status;
 use crate::{Peer, Side};
 
 const LIFETIME: Duration = Duration::from_secs(10 * 60);
-const PREFIX: &str = "glide1";
+const PREFIX: &str = "deskferry1";
 /// Separates the invite's fields. Shell-safe, and in no hostname, address or
 /// hex string, so the whole invite pastes as one word.
 const SEP: char = '+';
@@ -51,7 +52,7 @@ pub struct Me {
     pub fingerprint: String,
 }
 
-/// The parts of a `glide join` token.
+/// The parts of a `deskferry join` token.
 #[derive(Debug, PartialEq)]
 pub struct Token {
     pub server: String,
@@ -69,9 +70,9 @@ impl Token {
     pub fn parse(text: &str) -> Result<Self> {
         let parts: Vec<&str> = text.trim().split(SEP).collect();
         let [prefix, server, addrs, fingerprint, secret] = parts[..] else {
-            bail!("that is not a glide invite");
+            bail!("that is not a deskferry invite");
         };
-        ensure!(prefix == PREFIX, "this invite is for a different glide version ({prefix})");
+        ensure!(prefix == PREFIX, "this invite is for a different deskferry version ({prefix})");
         let addrs = addrs.split(',').map(|a| a.parse().with_context(|| format!("bad address {a}"))).collect::<Result<Vec<_>>>()?;
         ensure!(!addrs.is_empty(), "the invite has no address");
         let bytes = unhex(secret).context("bad secret in the invite")?;
@@ -88,18 +89,14 @@ impl Token {
 /// on the new machine.
 pub fn invite(me: &Me) -> Result<String> {
     let mut secret = [0u8; 16];
-    #[cfg(unix)]
-    std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut secret)?;
-    // No /dev/urandom on Windows: ring asks the system's own generator.
-    #[cfg(windows)]
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut secret)
         .map_err(|_| anyhow::anyhow!("no secure random numbers on this machine"))?;
-    let addrs: Vec<SocketAddr> = local_ipv4s().into_iter().map(|ip| SocketAddr::new(ip.into(), me.port)).collect();
+    let addrs: Vec<SocketAddr> = Os::local_ipv4s().into_iter().map(|ip| SocketAddr::new(ip.into(), me.port)).collect();
     ensure!(!addrs.is_empty(), "this machine has no network address to invite to");
     *INVITE.lock().unwrap() = Some(Invite { secret, expires: Instant::now() + LIFETIME });
     let token = Token { server: me.name.clone(), addrs, fingerprint: me.fingerprint.clone(), secret };
     info!("invite made, valid for ten minutes");
-    Ok(format!("glide join {}", token.encode()))
+    Ok(format!("deskferry join {}", token.encode()))
 }
 
 /// Use the invite if this is its secret: right secret, not expired, not used.
@@ -147,7 +144,7 @@ pub async fn accept(
     let reply = match pair(&conn, &mut recv, me, links, config_path, control, status).await {
         Ok(peer) => {
             info!(peer = %peer.name, %from, side = ?peer.position, "device paired");
-            notify("Glide", &format!("{} added", peer.name));
+            Os::notify("DeskFerry", &format!("{} added", peer.name));
             Reply { ok: true, error: String::new(), position: Some(peer.position.opposite()) }
         }
         Err(e) => {
@@ -178,9 +175,9 @@ async fn pair(
     ensure!(name != me, "that is this machine's own name");
     let fingerprint = crate::link::peer_fingerprint(conn).context("no certificate")?;
     let addr = SocketAddr::new(conn.remote_address().ip(), request.port);
-    let peer = crate::add_peer(config_path, &name, &fingerprint, addr, &crate::screens::local())?;
+    let peer = crate::add_peer(config_path, &name, &fingerprint, addr, &Os::screens())?;
     links.upsert(peer.clone());
-    status.set_peer(&name, |p| p.mode = "offline".into());
+    status.add_peer(&name, "offline");
     let _ = control.send(crate::input::Control::AddPeer(peer.clone()));
     // A new device arrives on; only one is on at a time, so this switches the
     // others off through the same path as the menu.
@@ -192,11 +189,11 @@ fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 64 && !name.contains(SEP) && name.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c))
 }
 
-/// The new machine's half: `glide join <token>`.
+/// The new machine's half: `deskferry join <token>`.
 pub async fn join(token: &str, name: Option<String>, config_path: &Path, config_dir: &Path) -> Result<()> {
     let (me, server) = pair_with(token, name, config_path, config_dir).await?;
     println!("Paired {me} with {server}.");
-    restart_service();
+    Os::restart_service();
     Ok(())
 }
 
@@ -210,6 +207,7 @@ async fn pair_with(token: &str, name: Option<String>, config_path: &Path, config
             name: name.clone().unwrap_or_else(hostname),
             role: crate::Role::Client,
             listen: crate::default_listen(),
+            forgotten: vec![],
             display: Default::default(),
             peers: vec![],
         },
@@ -230,7 +228,7 @@ async fn pair_with(token: &str, name: Option<String>, config_path: &Path, config
     let mut last = anyhow::anyhow!("no address answered");
     let mut reached = None;
     for addr in &token.addrs {
-        let attempt = async { anyhow::Ok(endpoint.connect(*addr, "glide")?.await?) };
+        let attempt = async { anyhow::Ok(endpoint.connect(*addr, "deskferry")?.await?) };
         match tokio::time::timeout(Duration::from_secs(5), attempt).await {
             Ok(Ok(conn)) => {
                 reached = Some((*addr, conn));
@@ -261,27 +259,6 @@ async fn pair_with(token: &str, name: Option<String>, config_path: &Path, config
     Ok((config.name, token.server))
 }
 
-/// A running client daemon reads its config only at start.
-#[cfg(windows)]
-fn restart_service() {
-    println!("Start glide to connect: `glide run` (restart it if it is already running).");
-}
-
-/// A running client daemon reads its config only at start.
-#[cfg(not(windows))]
-fn restart_service() {
-    use std::process::Command;
-    let active = Command::new("systemctl").args(["--user", "is-active", "--quiet", "glide.service"]).status();
-    if active.is_ok_and(|s| s.success()) {
-        let restarted = Command::new("systemctl").args(["--user", "restart", "glide.service"]).status();
-        if restarted.is_ok_and(|s| s.success()) {
-            println!("Restarted glide.service.");
-            return;
-        }
-    }
-    println!("Start glide to connect: `glide run` (or `systemctl --user restart glide.service`).");
-}
-
 fn hostname() -> String {
     std::process::Command::new("hostname")
         .output()
@@ -289,103 +266,7 @@ fn hostname() -> String {
         .and_then(|o| String::from_utf8(o.stdout).ok())
         .map(|h| h.trim().split('.').next().unwrap_or("").to_string())
         .filter(|h| !h.is_empty())
-        .unwrap_or_else(|| "glide-client".into())
-}
-
-/// Every IPv4 address this machine has, LAN first, Tailscale's 100.64/10 and
-/// the like after. Windows has no getifaddrs; its adapter list says the same.
-#[cfg(windows)]
-fn local_ipv4s() -> Vec<Ipv4Addr> {
-    use windows::Win32::NetworkManagement::IpHelper::{
-        GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
-        IP_ADAPTER_ADDRESSES_LH, IF_TYPE_SOFTWARE_LOOPBACK,
-    };
-    use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
-    use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
-
-    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
-    // Ask with a buffer the usual size; Windows says how big when it is not.
-    let mut size: u32 = 16 * 1024;
-    let mut buf: Vec<u64> = Vec::new();
-    for _ in 0..3 {
-        buf = vec![0u64; (size as usize).div_ceil(8)];
-        let first = buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH;
-        // SAFETY: `first` points at `size` writable bytes, 8-byte aligned.
-        let ret = unsafe { GetAdaptersAddresses(AF_INET.0 as u32, flags, None, Some(first), &mut size) };
-        match ret {
-            0 => break,
-            111 => continue, // ERROR_BUFFER_OVERFLOW: `size` now says how much
-            _ => return Vec::new(),
-        }
-    }
-    let mut out = Vec::new();
-    let mut adapter = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
-    // SAFETY: a linked list inside `buf`, which outlives the walk.
-    unsafe {
-        while let Some(a) = adapter.as_ref() {
-            if a.OperStatus == IfOperStatusUp && a.IfType != IF_TYPE_SOFTWARE_LOOPBACK {
-                let mut unicast = a.FirstUnicastAddress;
-                while let Some(u) = unicast.as_ref() {
-                    let sockaddr = u.Address.lpSockaddr;
-                    if !sockaddr.is_null() && (*sockaddr).sa_family == AF_INET {
-                        let sin = &*(sockaddr as *const SOCKADDR_IN);
-                        let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.S_un.S_addr));
-                        if !ip.is_link_local() && !ip.is_loopback() && !out.contains(&ip) {
-                            out.push(ip);
-                        }
-                    }
-                    unicast = u.Next;
-                }
-            }
-            adapter = a.Next;
-        }
-    }
-    out.sort_by_key(|ip| !ip.is_private());
-    out
-}
-
-/// Every IPv4 address this machine has, LAN first, Tailscale's 100.64/10 and
-/// the like after. ponytail: no IPv6; add it when a peer has only that.
-#[cfg(not(windows))]
-fn local_ipv4s() -> Vec<Ipv4Addr> {
-    let mut out = Vec::new();
-    // SAFETY: getifaddrs hands back a list we only read, then free once.
-    unsafe {
-        let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
-        if libc::getifaddrs(&mut list) != 0 {
-            return out;
-        }
-        let mut at = list;
-        while !at.is_null() {
-            let ifa = &*at;
-            let up = ifa.ifa_flags & libc::IFF_UP as u32 != 0;
-            let loopback = ifa.ifa_flags & libc::IFF_LOOPBACK as u32 != 0;
-            if up && !loopback && !ifa.ifa_addr.is_null() && (*ifa.ifa_addr).sa_family as i32 == libc::AF_INET {
-                let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
-                let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
-                if !ip.is_link_local() && !out.contains(&ip) {
-                    out.push(ip);
-                }
-            }
-            at = ifa.ifa_next;
-        }
-        libc::freeifaddrs(list);
-    }
-    out.sort_by_key(|ip| !ip.is_private());
-    out
-}
-
-/// A notification in the corner of the screen. ponytail: osascript, because
-/// UserNotifications wants an entitlement an ad-hoc app does not have.
-pub fn notify(title: &str, text: &str) {
-    #[cfg(target_os = "macos")]
-    {
-        let quote = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-        let script = format!("display notification \"{}\" with title \"{}\"", quote(text), quote(title));
-        let _ = std::process::Command::new("osascript").args(["-e", &script]).spawn();
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (title, text);
+        .unwrap_or_else(|| "deskferry-client".into())
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -414,7 +295,7 @@ mod tests {
         let text = token.encode();
         assert!(!text.contains(char::is_whitespace), "one word: {text}");
         assert_eq!(Token::parse(&format!("  {text}\n")).unwrap(), token);
-        assert!(Token::parse("glide2+a+1.2.3.4:1+ab+00").is_err(), "other versions are refused");
+        assert!(Token::parse("deskferry2+a+1.2.3.4:1+ab+00").is_err(), "other versions are refused");
         assert!(Token::parse("hello").is_err());
     }
 
@@ -426,7 +307,7 @@ mod tests {
 
         let me = Me { name: "goldengate".into(), port: 4242, fingerprint: "ab".repeat(32) };
         let command = invite(&me).unwrap();
-        let token = Token::parse(command.strip_prefix("glide join ").unwrap()).unwrap();
+        let token = Token::parse(command.strip_prefix("deskferry join ").unwrap()).unwrap();
         assert!(open());
         assert!(redeem(&[0; 16]).is_err(), "a wrong secret is refused");
         assert!(open(), "a wrong guess does not use the invite up");
@@ -440,7 +321,7 @@ mod tests {
         assert!(redeem(&secret).is_err(), "an expired invite is refused");
 
         // A server with no devices yet, on loopback.
-        let dir = std::env::temp_dir().join(format!("glide-pair-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskferry-pair-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let server_id = crate::link::Identity::load_or_create(&dir.join("server"))?;
         let server_cfg = dir.join("server/config.toml");
@@ -448,6 +329,7 @@ mod tests {
             name: "goldengate".into(),
             role: crate::Role::Server,
             listen: "127.0.0.1:0".parse()?,
+            forgotten: vec![],
             display: Default::default(),
             peers: vec![],
         };
@@ -470,7 +352,7 @@ mod tests {
 
         let me = Me { name: "goldengate".into(), port: addr.port(), fingerprint: server_id.fingerprint() };
         let command = invite(&me)?;
-        let mut token = Token::parse(command.strip_prefix("glide join ").unwrap())?;
+        let mut token = Token::parse(command.strip_prefix("deskferry join ").unwrap())?;
         token.addrs = vec![addr];
         let text = token.encode();
         let client_cfg = dir.join("client/config.toml");

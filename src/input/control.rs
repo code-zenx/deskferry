@@ -15,15 +15,15 @@ use crate::{display, view, Peer, Side};
 pub enum Control {
     /// Move a peer's screen to another edge, optionally of one display only.
     // Only the macOS Arrange window and menu bar build these two.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(app), allow(dead_code))]
     SetPosition(String, Side, Option<usize>),
     /// Try the input backends again, after permission was granted.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(app), allow(dead_code))]
     RetryBackends,
     /// Show the extended display on this device, or on none.
     Extend(Option<String>),
     /// Show this device's screen in a window here, or stop. Input reaches it
-    /// through that window only while the user is in it (`view_input_mac.rs`).
+    /// through that window only while the user is in it (`platform/macos/view/input.rs`).
     View(Option<String>),
     /// Switch one peer off (or back on). Off: the link is closed and the
     /// peer told why; nothing crosses until it is switched on again.
@@ -33,7 +33,8 @@ pub enum Control {
     Drive(String, bool),
     /// A device was just paired (or re-paired under its old name).
     AddPeer(Peer),
-    /// Forget a device: off for good, and out of the config.
+    /// Forget a device: off for good, and out of the config. The device
+    /// forgets this server in turn.
     Forget(String),
     /// From this machine's own bar: a client stops being driven (and tells the
     /// server); undone with `false`.
@@ -162,6 +163,9 @@ impl Session {
         let Some(i) = live(&self.names, &self.gone, &name) else { return Ok(()) };
         if self.handover.sending() == Some(i as CaptureHandle) {
             self.hand_back(i).await?;
+        } else if self.handover.receiving() == Some(i as CaptureHandle) {
+            self.lift_keys(i as CaptureHandle).await;
+            self.handover.take_back();
         }
         self.gone[i] = true;
         self.enabled[i] = false;
@@ -352,6 +356,17 @@ mod tests {
         assert_eq!(s.enabled, [false, true, false]);
         assert_eq!(s.config.peers.iter().map(|p| p.enabled).collect::<Vec<_>>(), [false, true, false]);
         assert!(!s.wants_edge(0, false) && s.wants_edge(1, false) && !s.wants_edge(2, false));
+    }
+
+    /// The server forgot this machine while controlling it: its goodbye may
+    /// arrive after the device is gone, so forgetting itself ends the control.
+    #[tokio::test]
+    async fn a_client_forgotten_while_controlled_is_free_again() {
+        let mut s = devices(false, 2);
+        s.handover.peer_entered(0);
+        assert_eq!(s.handover.receiving(), Some(0));
+        s.on_control(Control::Forget("peer0".into())).await.unwrap();
+        assert_eq!(s.handover.receiving(), None);
     }
 
     /// A client has nothing to switch: the command is ignored there.

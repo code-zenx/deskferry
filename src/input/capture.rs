@@ -10,6 +10,7 @@ use tracing::{info, warn};
 
 use super::{release, Session};
 use crate::link::Links;
+use crate::platform::{Os, Platform};
 use crate::proto::Msg;
 
 /// Held together, these hand input back to this machine at once, even if the
@@ -21,15 +22,6 @@ const RELEASE_CHORD: [Key; 4] = [
     Key::KeyLeftAlt,
     Key::KeyLeftMeta,
 ];
-
-/// The chord spelled out, logged the moment the cursor leaves — the one time
-/// someone might need it is the one time they cannot look it up.
-#[cfg(target_os = "macos")]
-const RELEASE_HINT: &str = "Ctrl+Option+Cmd";
-/// Only the macOS backend watches for the everyday toggle; elsewhere the
-/// release chord is the way back.
-#[cfg(not(target_os = "macos"))]
-const RELEASE_HINT: &str = "Ctrl+Shift+Alt+Super";
 
 /// What crossing an armed edge means. Decided apart from the backends, because
 /// getting it wrong strands the cursor and the keyboard with it.
@@ -111,7 +103,9 @@ impl Session {
                 release(self.capture.as_mut()).await?;
             }
             Crossing::Send => {
-                info!(%peer, "cursor left this screen; {RELEASE_HINT} takes it back");
+                // The chord spelled out: the one time someone might need it is the one
+                // time they cannot look it up.
+                info!(%peer, "cursor left this screen; {} takes it back", Os::RELEASE_HINT);
                 self.handover.began(handle);
                 self.links.send(peer, Msg::Enter);
                 push_clipboard(&self.links, peer);

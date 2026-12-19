@@ -10,7 +10,6 @@ use super::{send_frames, Event, Mode, Settings, Slot};
 use crate::proto::{Msg, Show};
 
 /// The server's side: owns the virtual display and streams it.
-#[cfg(target_os = "macos")]
 #[allow(clippy::too_many_arguments)]
 pub async fn host(
     settings: Settings,
@@ -29,8 +28,7 @@ pub async fn host(
     // told so under its own name, then the new one is asked.
     let mut next: Option<Option<crate::Peer>> = None;
     let named = |peer: &Option<crate::Peer>, name: &str| peer.as_ref().is_some_and(|p| p.name == name);
-    let bitrate = settings.bitrate_mbps.saturating_mul(1_000_000);
-    let mut running: Option<(crate::display_mac::Capture, tokio::task::JoinHandle<()>)> = None;
+    let mut running: Option<(crate::platform::os::display::Capture, tokio::task::JoinHandle<()>)> = None;
     let mut grace: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
     let say = |text: String| status.set(|s| s.display = text);
     say(String::new());
@@ -95,15 +93,15 @@ pub async fn host(
                     }
                 }
                 Step::Start(screen) => {
-                    let slot = Arc::new(Slot::default());
+                    let slot = Arc::new(Slot::new(settings.bitrate_mbps.saturating_mul(1_000_000)));
                     // Read now, not at startup: the Arrange window may have
                     // moved the peer since.
                     let at = crate::load(&config_path)
                         .ok()
                         .and_then(|c| c.peers.into_iter().find(|p| p.name == target.name))
                         .unwrap_or_else(|| target.clone());
-                    let place = crate::display_mac::Place { side: at.position, display: at.display };
-                    match crate::display_mac::Capture::start(screen, place, settings.hidpi, bitrate, slot.clone()) {
+                    let place = crate::platform::os::display::Place { side: at.position, display: at.display };
+                    match crate::platform::os::display::Capture::start(screen, place, settings.hidpi, slot.clone()) {
                         Ok(capture) => {
                             info!(w = screen.w, h = screen.h, hz = screen.hz, "extended display on");
                             say(format!("Extended: {}×{} at {} Hz", screen.w, screen.h, screen.hz));
@@ -135,14 +133,13 @@ pub async fn host(
 
 /// Keep a video connection to the peer up and feed it frames. Redials on its
 /// own, so a link that comes back within the grace period just carries on.
-#[cfg(target_os = "macos")]
 async fn stream(net: crate::link::Net, peer: crate::Peer, slot: Arc<Slot>) {
     loop {
         match net.dial_video(&peer).await {
             Ok(conn) => {
                 let sent = async {
                     let mut send = conn.open_uni().await?;
-                    send_frames(&mut send, &slot).await
+                    send_frames(&conn, &mut send, &slot).await
                 };
                 let result: Result<()> = sent.await;
                 if let Err(e) = result {

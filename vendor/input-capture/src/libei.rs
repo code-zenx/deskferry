@@ -573,7 +573,7 @@ async fn handle_ei_event(
 
 #[async_trait]
 impl LanMouseInputCapture for LibeiInputCapture {
-    /// glide: the portal hands over whole-desktop capture zones; there is no
+    /// deskferry: the portal hands over whole-desktop capture zones; there is no
     /// per-display barrier to set here.
     async fn restrict_to_display(&mut self, _index: Option<usize>) {}
 

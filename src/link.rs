@@ -27,6 +27,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use tracing::{debug, info, warn};
 
+use crate::platform::{Os, Platform};
 use crate::proto::Msg;
 use crate::status::Status;
 use crate::{Config, Peer};
@@ -42,29 +43,30 @@ pub use trust::{endpoint, pair_endpoint, Identity, Net};
 pub(crate) use trust::peer_fingerprint;
 #[cfg(test)]
 pub(crate) use trust::loopback;
-// Outside the link, only the Mac viewer reads frames and only the Linux
-// sender writes them; tests do both.
-#[cfg(any(test, target_os = "macos"))]
+// Outside the link, only the View Screen window reads frames and only the
+// device it views writes them; tests do both.
+#[cfg(any(test, video_host))]
 pub(crate) use wire::read_frame;
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(any(test, video_client))]
 pub(crate) use wire::write_frame;
 use trust::{hex, parse_fingerprint};
 use wire::{bulk, datagrams, frames, ping_loop, write_loop};
 
-const ALPN: &[u8] = b"glide/0";
-const VIDEO_ALPN: &[u8] = b"glide-video/0";
+const ALPN: &[u8] = b"deskferry/0";
+const VIDEO_ALPN: &[u8] = b"deskferry-video/0";
 /// View Screen: the Mac dials the peer, and the peer streams its screen and
 /// sound back. Bumped to /1 when sound gained Opus: a build that
 /// cannot read it then fails at connect, not mid-stream.
-const VIEW_ALPN: &[u8] = b"glide-view/1";
-/// `glide join`: a machine that is not trusted yet, presenting an invite.
-const PAIR_ALPN: &[u8] = b"glide-pair/0";
+const VIEW_ALPN: &[u8] = b"deskferry-view/1";
+/// `deskferry join`: a machine that is not trusted yet, presenting an invite.
+const PAIR_ALPN: &[u8] = b"deskferry-pair/0";
 /// Close code for "this server switched you off". The client stops dialing
 /// and shows it; the server dials again when switched back on.
 pub const OFF: u32 = 1;
-/// Close code for "this server forgot you".
+/// Close code for "this server forgot you". The client forgets the server too.
 pub const FORGOTTEN: u32 = 2;
-/// Close code for "both of us dialed; the link the server dialed is kept".
+/// Close code for "both of us dialed; the link the server dialed is kept", and
+/// for "paired again under a new certificate".
 const REPLACED: u32 = 3;
 /// How often a client the server switched off checks whether it is back on,
 /// in case the server cannot reach it (new DHCP lease, inbound port blocked).
@@ -99,11 +101,11 @@ pub async fn run(
     control: UnboundedSender<crate::input::Control>,
 ) -> Result<()> {
     let endpoint = net.endpoint;
-    info!(listen = %config.listen, name = %config.name, role = ?config.role, "glide up");
+    info!(listen = %config.listen, name = %config.name, role = ?config.role, "deskferry up");
 
     // Both machines dial each other; whichever connection lands first is the
     // one that gets used. One end being firewalled costs nothing this way.
-    tokio::spawn(dial_loop(endpoint.clone(), links.clone(), status.clone(), to_session.clone(), link_state.clone()));
+    tokio::spawn(dial_loop(endpoint.clone(), links.clone(), status.clone(), to_session.clone(), link_state.clone(), control.clone()));
 
     let server = config.role == crate::Role::Server;
     while let Some(incoming) = endpoint.accept().await {
@@ -125,8 +127,13 @@ pub async fn run(
             }
             // The pinned certificate already proved who this is; the name just
             // tells us which screen edge the events belong to. A certificate
-            // let through only because an invite is open stops here.
+            // let through only because an invite is open stops here, and so
+            // does a forgotten device, which is told.
             let Some(name) = identify(&conn, &links.peers()) else {
+                if peer_fingerprint(&conn).is_some_and(|seen| links.was_forgotten(&seen)) {
+                    conn.close(FORGOTTEN.into(), b"forgotten");
+                    return info!(addr = %conn.remote_address(), "told a forgotten device so");
+                }
                 return warn!(addr = %conn.remote_address(), "connected peer is not in the config");
             };
             // Both kinds of media connection go the same way; `is_view`
@@ -148,36 +155,22 @@ pub async fn run(
             if let Err(e) = serve(conn.clone(), &name, false, &links, &status, &to_session, &link_state).await {
                 warn!(peer = %name, "link closed: {e}");
             }
-            check_told_off(&conn, &name, &links, &status);
+            heed_goodbye(&conn, &name, &links, &status, &control);
         });
     }
     endpoint.wait_idle().await;
     Ok(())
 }
 
-/// On Ctrl+C, or SIGTERM on Linux (systemd stopping or restarting glide),
+/// On Ctrl+C, or SIGTERM on Linux (systemd stopping or restarting deskferry),
 /// close every link with a goodbye. Killed silently, this machine would leave
 /// its peers holding a dead link until the 10 s idle timeout. Closing the
 /// endpoint ends `run`'s accept loop, so `run` returns once the goodbyes are
 /// out, and the daemon with it.
 pub async fn leave_on_stop(endpoint: Endpoint) {
-    stopped().await;
+    Os::stopped().await;
     info!("stopping: closing every link");
     endpoint.close(0u32.into(), b"stopping");
-}
-
-/// The Mac app keeps SIGTERM's default: caught, it would leave the menu bar
-/// running with no daemon behind it.
-async fn stopped() {
-    #[cfg(all(unix, not(target_os = "macos")))]
-    if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            _ = term.recv() => {}
-        }
-        return;
-    }
-    let _ = tokio::signal::ctrl_c().await;
 }
 
 fn alpn(conn: &Connection) -> Option<Vec<u8>> {
@@ -204,19 +197,23 @@ fn identify(conn: &Connection, peers: &[Peer]) -> Option<String> {
         .map(|p| p.name.clone())
 }
 
-/// A client whose server closed the link with [`OFF`] is switched off: it says
-/// so and stops dialing until the server comes back for it.
-fn check_told_off(conn: &Connection, peer: &str, links: &Links, status: &Status) {
+/// Why the server closed a client's link. [`OFF`]: switched off, so it says so
+/// and stops dialing until the server comes back for it. [`FORGOTTEN`]: it
+/// forgets the server too, so a new invite is all either end needs.
+fn heed_goodbye(conn: &Connection, peer: &str, links: &Links, status: &Status, control: &UnboundedSender<crate::input::Control>) {
     if links.server {
         return;
     }
-    let off = matches!(conn.close_reason(), Some(quinn::ConnectionError::ApplicationClosed(c)) if c.error_code == quinn::VarInt::from_u32(OFF));
-    if off && !links.is_off(peer) {
-        info!(%peer, "turned off by {peer}");
-    }
-    if off {
+    let Some(quinn::ConnectionError::ApplicationClosed(close)) = conn.close_reason() else { return };
+    if close.error_code == quinn::VarInt::from_u32(OFF) {
+        if !links.is_off(peer) {
+            info!(%peer, "turned off by {peer}");
+        }
         links.set_off(peer, true);
         status.set_peer(peer, |p| p.mode = "off".into());
+    } else if close.error_code == quinn::VarInt::from_u32(FORGOTTEN) {
+        info!(%peer, "{peer} forgot this machine, forgetting it too");
+        let _ = control.send(crate::input::Control::Forget(peer.to_string()));
     }
 }
 
@@ -228,6 +225,7 @@ async fn dial_loop(
     status: Arc<Status>,
     to_session: UnboundedSender<(String, Msg)>,
     link_state: UnboundedSender<(String, bool)>,
+    control: UnboundedSender<crate::input::Control>,
 ) {
     let busy: Arc<Mutex<HashSet<String>>> = Arc::default();
     // Say why once, loudly: an unreachable peer is usually a firewall or a
@@ -253,6 +251,7 @@ async fn dial_loop(
             busy.lock().unwrap().insert(peer.name.clone());
             let (endpoint, links, status) = (endpoint.clone(), links.clone(), status.clone());
             let (to_session, link_state, busy, complained) = (to_session.clone(), link_state.clone(), busy.clone(), complained.clone());
+            let control = control.clone();
             tokio::spawn(async move {
                 match dial(&endpoint, &peer).await {
                     Ok(conn) => {
@@ -261,7 +260,7 @@ async fn dial_loop(
                         if let Err(e) = serve(conn.clone(), &peer.name, true, &links, &status, &to_session, &link_state).await {
                             warn!(peer = %peer.name, "link closed: {e}");
                         }
-                        check_told_off(&conn, &peer.name, &links, &status);
+                        heed_goodbye(&conn, &peer.name, &links, &status, &control);
                     }
                     Err(e) if complained.lock().unwrap().insert(peer.name.clone()) => {
                         warn!(peer = %peer.name, "cannot reach: {e}");
@@ -280,7 +279,7 @@ async fn dial_loop(
 async fn dial(endpoint: &Endpoint, peer: &Peer) -> Result<Connection> {
     let mut last = anyhow!("peer {} has no addresses", peer.name);
     for addr in &peer.addrs {
-        match endpoint.connect(*addr, "glide")?.await {
+        match endpoint.connect(*addr, "deskferry")?.await {
             Ok(conn) => return Ok(conn),
             Err(e) => last = anyhow!("{addr}: {e}"),
         }
@@ -343,7 +342,7 @@ async fn serve(
     status.set_peer(peer, |p| p.mode = "local".into());
     // Tell the peer what this machine has attached, so its arrange window can
     // draw real screens instead of a placeholder.
-    let _ = tx.send(Msg::Screens(crate::screens::local()));
+    let _ = tx.send(Msg::Screens(Os::screens()));
 
     // Each reader runs its own loop, so a half-read frame is never abandoned
     // part way: `RecvStream::read_exact` is not cancel-safe, and dropping it

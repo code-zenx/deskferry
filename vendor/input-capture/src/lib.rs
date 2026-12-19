@@ -43,7 +43,7 @@ pub enum CaptureEvent {
     Begin,
     /// input event coming from capture handle
     Input(Event),
-    /// glide: the toggle chord was pressed while capturing, give input back
+    /// deskferry: the toggle chord was pressed while capturing, give input back
     Toggle,
 }
 
@@ -206,7 +206,7 @@ impl InputCapture {
         })
     }
 
-    /// glide: put the barriers on a single display, by index into the
+    /// deskferry: put the barriers on a single display, by index into the
     /// platform's display list. `None` restores the union of every display.
     pub async fn restrict_to_display(&mut self, index: Option<usize>) {
         self.capture.restrict_to_display(index).await;
@@ -289,7 +289,7 @@ impl Stream for InputCapture {
 
 #[async_trait]
 trait Capture: Stream<Item = Result<(Position, CaptureEvent), CaptureError>> + Unpin {
-    /// glide: put the barriers on one display instead of the union of all of
+    /// deskferry: put the barriers on one display instead of the union of all of
     /// them, where the backend can express that. Backends that cannot simply
     /// ignore it.
     async fn restrict_to_display(&mut self, index: Option<usize>);
@@ -328,7 +328,7 @@ async fn create_backend(
     }
 }
 
-/// glide: how long one backend may take to start before the next is tried.
+/// deskferry: how long one backend may take to start before the next is tried.
 const BACKEND_PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
 
 async fn create(
@@ -357,7 +357,7 @@ async fn create(
         #[cfg(target_os = "macos")]
         Backend::MacOs,
     ] {
-        // glide: a portal that never answers (Hyprland has no InputCapture
+        // deskferry: a portal that never answers (Hyprland has no InputCapture
         // portal) would hang startup for good; move on to the next backend.
         let Ok(created) = tokio::time::timeout(BACKEND_PATIENCE, create_backend(backend)).await else {
             log::warn!("{backend} input capture backend did not answer, trying the next one");

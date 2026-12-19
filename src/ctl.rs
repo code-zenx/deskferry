@@ -1,38 +1,22 @@
-//! A local control socket, so a status bar (or a person) can steer the running
-//! daemon: `glide ctl pause`, `glide ctl peer off anton`. One line in, one line
-//! back. Only this user can reach it: on Unix the socket is created mode 0600;
-//! on Windows it is a named pipe, which by default only its creator (and
-//! administrators) may write to, and which refuses remote clients.
+//! A local control channel, so a status bar (or a person) can steer the
+//! running daemon: `deskferry ctl pause`, `deskferry ctl peer off anton`. One line in,
+//! one line back. Only this user can reach it; how depends on the system
+//! (`Platform::control_listen`): a socket made mode 0600, or a named pipe.
 
 use std::io::{BufRead, BufReader, Write};
-#[cfg(unix)]
-use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
+use futures::StreamExt;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc::UnboundedSender;
-use tracing::{info, warn};
+use tracing::warn;
 
 use crate::input::Control;
 use crate::link::Links;
 use crate::pair::Me;
-
-#[cfg(unix)]
-pub fn path() -> PathBuf {
-    match std::env::var_os("XDG_RUNTIME_DIR") {
-        Some(dir) => PathBuf::from(dir).join("glide.sock"),
-        None => crate::status::path().with_file_name("glide.sock"),
-    }
-}
-
-/// Pipe names are machine-wide, so each user gets their own.
-#[cfg(windows)]
-pub fn path() -> PathBuf {
-    let user = std::env::var("USERNAME").unwrap_or_default();
-    PathBuf::from(format!(r"\\.\pipe\glide-{user}"))
-}
+use crate::platform::{Os, Platform};
 
 /// What a line asks for.
 #[derive(Debug)]
@@ -68,50 +52,18 @@ pub fn parse(line: &str, names: &[String]) -> Result<Asked> {
     }))
 }
 
-/// Serve the socket for as long as the daemon runs. `me` is set on a server,
+/// Serve the channel for as long as the daemon runs. `me` is set on a server,
 /// which is the only end that can invite.
 pub async fn serve(control: UnboundedSender<Control>, links: Arc<Links>, me: Option<Me>) -> Result<()> {
-    serve_at(&path(), control, links, me).await
+    serve_at(Os::control_path(), control, links, me).await
 }
 
-#[cfg(unix)]
-async fn serve_at(path: &std::path::Path, control: UnboundedSender<Control>, links: Arc<Links>, me: Option<Me>) -> Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+async fn serve_at(path: PathBuf, control: UnboundedSender<Control>, links: Arc<Links>, me: Option<Me>) -> Result<()> {
+    let mut clients = std::pin::pin!(Os::control_listen(path)?);
+    while let Some(client) = clients.next().await {
+        tokio::spawn(answer(client?, control.clone(), links.clone(), me.clone()));
     }
-    // A daemon that died without cleaning up leaves the file behind; binding
-    // over it would fail forever.
-    let _ = std::fs::remove_file(path);
-    let listener = tokio::net::UnixListener::bind(path).with_context(|| format!("cannot listen on {}", path.display()))?;
-    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-    info!(path = %path.display(), "control socket ready");
-    loop {
-        let (stream, _) = listener.accept().await?;
-        tokio::spawn(answer(stream, control.clone(), links.clone(), me.clone()));
-    }
-}
-
-/// A named pipe has one instance per client: the next one is made the moment
-/// one connects, so there is always one waiting.
-#[cfg(windows)]
-async fn serve_at(path: &std::path::Path, control: UnboundedSender<Control>, links: Arc<Links>, me: Option<Me>) -> Result<()> {
-    use tokio::net::windows::named_pipe::ServerOptions;
-
-    let name = path.as_os_str();
-    // `first_pipe_instance` fails if anything else already owns the name, so
-    // another program cannot sit on it and collect commands or invites.
-    let mut waiting = ServerOptions::new()
-        .first_pipe_instance(true)
-        .reject_remote_clients(true)
-        .create(name)
-        .with_context(|| format!("cannot listen on {} (is glide already running?)", path.display()))?;
-    info!(path = %path.display(), "control pipe ready");
-    loop {
-        waiting.connect().await?;
-        let connected = waiting;
-        waiting = ServerOptions::new().reject_remote_clients(true).create(name)?;
-        tokio::spawn(answer(connected, control.clone(), links.clone(), me.clone()));
-    }
+    Ok(())
 }
 
 /// Read one line from a client, act on it, and write the reply back.
@@ -140,23 +92,13 @@ async fn answer(stream: impl AsyncRead + AsyncWrite, control: UnboundedSender<Co
     let _ = write.write_all(format!("{reply}\n").as_bytes()).await;
 }
 
-#[cfg(unix)]
-fn connect(path: &std::path::Path) -> std::io::Result<UnixStream> {
-    UnixStream::connect(path)
-}
-
-#[cfg(windows)]
-fn connect(path: &std::path::Path) -> std::io::Result<std::fs::File> {
-    std::fs::OpenOptions::new().read(true).write(true).open(path)
-}
-
-/// `glide ctl …`: send one command to the running daemon and return its reply.
+/// `deskferry ctl …`: send one command to the running daemon and return its reply.
 pub fn send(words: &[String]) -> Result<String> {
-    send_to(&path(), words)
+    send_to(&Os::control_path(), words)
 }
 
-fn send_to(path: &std::path::Path, words: &[String]) -> Result<String> {
-    let mut stream = connect(path).with_context(|| format!("glide is not running ({} missing)", path.display()))?;
+fn send_to(path: &Path, words: &[String]) -> Result<String> {
+    let mut stream = Os::control_connect(path).with_context(|| format!("deskferry is not running ({} missing)", path.display()))?;
     stream.write_all(format!("{}\n", words.join(" ")).as_bytes())?;
     let mut reply = String::new();
     BufReader::new(stream).read_line(&mut reply)?;
@@ -209,30 +151,13 @@ mod tests {
         assert!(parse("view nobody", &names()).is_err());
     }
 
-    #[cfg(windows)]
-    #[test]
-    fn each_user_has_a_pipe_of_their_own() {
-        let user = std::env::var("USERNAME").unwrap_or_default();
-        assert_eq!(path(), PathBuf::from(format!(r"\\.\pipe\glide-{user}")));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_socket_lives_in_the_runtime_dir() {
-        // Read the variable rather than set it: tests run in parallel.
-        match std::env::var_os("XDG_RUNTIME_DIR") {
-            Some(dir) => assert_eq!(path(), PathBuf::from(dir).join("glide.sock")),
-            None => assert!(path().ends_with(".cache/glide/glide.sock"), "{}", path().display()),
-        }
-    }
-
     #[tokio::test]
     async fn a_command_reaches_the_daemon_and_nonsense_does_not() {
-        let dir = std::env::temp_dir().join(format!("glide-ctl-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskferry-ctl-test-{}", std::process::id()));
         #[cfg(unix)]
-        let path = dir.join("glide.sock");
+        let path = dir.join("deskferry.sock");
         #[cfg(windows)]
-        let path = PathBuf::from(format!(r"\\.\pipe\glide-ctl-test-{}", std::process::id()));
+        let path = PathBuf::from(format!(r"\\.\pipe\deskferry-ctl-test-{}", std::process::id()));
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let server = tokio::spawn({
             let path = path.clone();
@@ -243,7 +168,7 @@ mod tests {
                     .collect(),
                 true,
             ));
-            async move { serve_at(&path, tx, links, None).await }
+            async move { serve_at(path, tx, links, None).await }
         });
         #[cfg(unix)]
         {

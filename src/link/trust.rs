@@ -1,7 +1,7 @@
 //! Who this machine is and whom it trusts: its certificate, the pinned
 //! verifier, and the QUIC endpoints built on them.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use rustls::{DigitallySignedStruct, DistinguishedName, SignatureScheme};
 use sha2::{Digest, Sha256};
 
 use super::{Links, ALPN, PAIR_ALPN, VIDEO_ALPN, VIDEO_SEND_WINDOW, VIEW_ALPN};
+use crate::platform::{Os, Platform};
 use crate::{Config, Peer};
 
 pub struct Identity {
@@ -30,12 +31,12 @@ impl Identity {
             let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(std::fs::read(&key_path)?));
             return Ok(Self { cert, key });
         }
-        let generated = rcgen::generate_simple_self_signed(vec!["glide".to_string()])?;
+        let generated = rcgen::generate_simple_self_signed(vec!["deskferry".to_string()])?;
         let cert = generated.cert.der().to_vec();
         let key = generated.key_pair.serialize_der();
         std::fs::create_dir_all(dir)?;
         std::fs::write(&cert_path, &cert)?;
-        write_private(&key_path, &key)?;
+        Os::write_private(&key_path, &key)?;
         Ok(Self {
             cert: CertificateDer::from(cert),
             key: PrivateKeyDer::from(PrivatePkcs8KeyDer::from(key)),
@@ -49,16 +50,6 @@ impl Identity {
     fn clone_parts(&self) -> (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>) {
         (vec![self.cert.clone()], self.key.clone_key())
     }
-}
-
-fn write_private(path: &PathBuf, bytes: &[u8]) -> Result<()> {
-    std::fs::write(path, bytes)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(())
 }
 
 pub(super) fn hex(bytes: &[u8]) -> String {
@@ -78,10 +69,10 @@ pub(super) fn parse_fingerprint(text: &str) -> Result<[u8; 32]> {
 }
 
 /// Accepts exactly the certificates of the peers in the roster, in both
-/// directions: a peer proves who it is by its key, not by a CA. The one
-/// exception is a machine connecting *to* us while an invite is open: it may
-/// finish the handshake, but anything other than the pairing ALPN still drops
-/// it in `identify`.
+/// directions: a peer proves who it is by its key, not by a CA. Two machines
+/// connecting *to* us may finish the handshake without being in it: any one
+/// while an invite is open, and one this server forgot, to be told so. Anything
+/// other than the pairing ALPN still drops them in `identify`.
 struct Pinned {
     links: Arc<Links>,
     provider: Arc<rustls::crypto::CryptoProvider>,
@@ -96,7 +87,7 @@ impl std::fmt::Debug for Pinned {
 impl Pinned {
     fn check(&self, cert: &CertificateDer<'_>, incoming: bool) -> Result<(), rustls::Error> {
         let seen: [u8; 32] = Sha256::digest(cert).into();
-        if self.links.trusts(&seen) || (incoming && crate::pair::open()) {
+        if self.links.trusts(&seen) || (incoming && (crate::pair::open() || self.links.was_forgotten(&hex(&seen)))) {
             Ok(())
         } else {
             Err(rustls::Error::General(format!("unknown peer certificate {}", hex(&seen))))
@@ -177,24 +168,24 @@ pub struct Net {
 impl Net {
     /// A connection of its own for an extended display, to the first address
     /// that answers. Pinned exactly like the input link.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(video_host), allow(dead_code))]
     pub async fn dial_video(&self, peer: &Peer) -> Result<Connection> {
         self.dial_with(&self.video, peer).await
     }
 
     /// The same, for View Screen: the peer sends on it, the Mac only reads.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(video_host), allow(dead_code))]
     pub async fn dial_view(&self, peer: &Peer) -> Result<Connection> {
         self.dial_with(&self.view, peer).await
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(video_host), allow(dead_code))]
     async fn dial_with(&self, config: &quinn::ClientConfig, peer: &Peer) -> Result<Connection> {
         let mut last = anyhow!("peer {} has no addresses", peer.name);
         for addr in &peer.addrs {
             match self
                 .endpoint
-                .connect_with(config.clone(), *addr, "glide")?
+                .connect_with(config.clone(), *addr, "deskferry")?
                 .await
             {
                 Ok(conn) => return Ok(conn),
@@ -285,6 +276,7 @@ pub(crate) fn loopback(dir: &Path) -> Result<(Net, Net, Peer)> {
         name: "me".into(),
         role: Role::Server,
         listen: "127.0.0.1:0".parse().unwrap(),
+        forgotten: vec![],
         display: Default::default(),
         peers: vec![Peer {
             name: "peer".into(),
@@ -306,7 +298,7 @@ pub(crate) fn loopback(dir: &Path) -> Result<(Net, Net, Peer)> {
     Ok((listener, dialer, peer))
 }
 
-/// What `glide join` dials with: its own certificate, the server pinned to the
+/// What `deskferry join` dials with: its own certificate, the server pinned to the
 /// fingerprint in the invite, the pairing ALPN, and a throwaway port so a
 /// daemon already running here keeps its own.
 pub fn pair_endpoint(identity: &Identity, server: Peer) -> Result<Endpoint> {

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Glide.app bundle template. contrib/bundle.sh copies this to
-  Glide.app/Contents/Info.plist verbatim.
+  DeskFerry.app bundle template. contrib/bundle.sh copies this to
+  DeskFerry.app/Contents/Info.plist verbatim.
 
-  No privacy usage-description strings here on purpose. Glide needs
+  No privacy usage-description strings here on purpose. DeskFerry needs
   Accessibility and Input Monitoring, and neither TCC service reads a string
   from Info.plist - macOS shows its own prompt. It sends no Apple Events and
   touches no camera, microphone or screen recording, so
@@ -13,15 +13,15 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>Glide</string>
+	<string>DeskFerry</string>
 	<key>CFBundleDisplayName</key>
-	<string>Glide</string>
+	<string>DeskFerry</string>
 	<key>CFBundleIdentifier</key>
-	<string>dev.glide</string>
+	<string>dev.deskferry</string>
 	<key>CFBundleExecutable</key>
-	<string>glide</string>
+	<string>deskferry</string>
 	<key>CFBundleIconFile</key>
-	<string>Glide</string>
+	<string>DeskFerry</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleInfoDictionaryVersion</key>

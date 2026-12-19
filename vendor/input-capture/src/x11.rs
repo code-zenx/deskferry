@@ -1,6 +1,6 @@
-//! glide: an edge watcher for X11, not a real capture backend.
+//! deskferry: an edge watcher for X11, not a real capture backend.
 //!
-//! A glide client never grabs input; all it needs to know is when the cursor
+//! A deskferry client never grabs input; all it needs to know is when the cursor
 //! the server is driving gets pushed against the edge that leads back. So this
 //! polls the pointer and reports `Begin` once per arrival at an armed edge.
 //! ponytail: polling at 100 Hz and the root window's bounding box, so a gap in
@@ -85,7 +85,7 @@ fn edge_at(x: i32, y: i32, w: i32, h: i32, edges: &[Position]) -> Option<Positio
 
 #[async_trait]
 impl Capture for X11InputCapture {
-    /// glide: this backend has no per-display barrier; the setting is ignored.
+    /// deskferry: this backend has no per-display barrier; the setting is ignored.
     async fn restrict_to_display(&mut self, _index: Option<usize>) {}
 
     async fn create(&mut self, pos: Position) -> Result<(), CaptureError> {

@@ -1,18 +1,18 @@
 //! View Screen: a Linux machine's screen and sound in a fullscreen window on
 //! the Mac, with the Mac's keyboard and mouse driving it while the user is in
-//! that window — Moonlight and Sunshine, inside glide.
+//! that window — Moonlight and Sunshine, inside deskferry.
 //!
 //! The Mac asks with `Msg::View(true)`; the peer answers `ViewReady` with the
 //! mode of the screen it will send. The Mac then dials a connection of its
-//! own (ALPN `glide-view/1`, see `link.rs`), and the peer opens two streams
+//! own (ALPN `deskferry-view/1`, see `link.rs`), and the peer opens two streams
 //! back on it: video, framed exactly like an extended display's
 //! (`display::send_frames`), and sound, as `[u32 len][packet]` frames of Opus,
 //! or of raw PCM where the peer has no Opus encoder. Each stream starts with
 //! one byte saying which it is, so neither end depends on the order the other
 //! opened them in, and the Mac knows how to decode the sound.
 //!
-//! The window's own input is `view_input_mac.rs`'s business. The session
-//! (`input.rs`) decides when a view starts and ends: from the menu, `glide ctl`,
+//! The window's own input is `platform/macos/view/input.rs`'s business. The session
+//! (`input.rs`) decides when a view starts and ends: from the menu, `deskferry ctl`,
 //! the window's close button, or the device going away. Input coming home does
 //! not end it.
 
@@ -24,13 +24,18 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tracing::{info, warn};
 
 use crate::link::Links;
+#[cfg(video_host)]
+use crate::platform::{Os, Platform};
+#[cfg(video_client)]
+use crate::platform::{Os, ShareScreen, ShareSound, VideoClient};
 use crate::proto::Msg;
-// The sending end's screen, encoder and sound, by platform. Everything else
-// about sharing is the same on both.
-#[cfg(all(unix, not(target_os = "macos")))]
-use crate::view_linux as backend;
-#[cfg(windows)]
-use crate::view_windows as backend;
+
+// The sending end's screen and sound, by system. Everything else about
+// sharing is the same on all of them.
+#[cfg(video_client)]
+type Screen = <Os as VideoClient>::Share;
+#[cfg(video_client)]
+type Sound = <Os as VideoClient>::Sound;
 
 const VIDEO: u8 = b'v';
 /// Sound as raw 16-bit stereo PCM at 48 kHz.
@@ -41,31 +46,19 @@ const OPUS: u8 = b'o';
 /// Everything the view side hears about, from the session and the network.
 pub enum Event {
     /// Show this device's screen now, or none.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(video_host), allow(dead_code))]
     Target(Option<crate::Peer>),
     /// Only Linux reads it, and only the flag.
     #[allow(dead_code)]
     Link(String, bool),
     Msg(String, Msg),
     /// The Mac dialed this machine for its screen.
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(not(video_client), allow(dead_code))]
     Conn(String, Connection),
 }
 
-/// Whether this machine can send its screen. Only a Linux or Windows client can.
-pub fn can_share() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        false
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        backend::can_capture()
-    }
-}
-
 /// The peer's end: a stream back to the Mac, saying what it carries.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(not(video_client), allow(dead_code))]
 async fn open_stream(conn: &Connection, kind: u8) -> Result<SendStream> {
     let mut send = conn.open_uni().await?;
     send.write_all(&[kind]).await?;
@@ -74,7 +67,7 @@ async fn open_stream(conn: &Connection, kind: u8) -> Result<SendStream> {
 
 /// The Mac's end: the peer's two streams, as (video, (sound, whether the
 /// sound is Opus rather than PCM)).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(video_host), allow(dead_code))]
 pub(crate) async fn accept_streams(conn: &Connection) -> Result<(RecvStream, (RecvStream, bool))> {
     let (mut video, mut sound) = (None, None);
     while video.is_none() || sound.is_none() {
@@ -95,7 +88,7 @@ pub(crate) async fn accept_streams(conn: &Connection) -> Result<(RecvStream, (Re
 
 /// What the Mac does next, decided apart from the frameworks so the rules can
 /// be tested without a screen.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(video_host, test))]
 #[derive(Debug, PartialEq)]
 enum Step {
     /// Tell this device to start (true) or stop sending its screen.
@@ -106,14 +99,14 @@ enum Step {
     Fail(String),
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(video_host, test))]
 #[derive(Default)]
 struct Viewer {
     target: Option<String>,
     running: bool,
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(video_host, test))]
 impl Viewer {
     fn target(&mut self, name: Option<String>) -> Vec<Step> {
         if name == self.target {
@@ -146,7 +139,7 @@ impl Viewer {
 }
 
 /// The Mac's side: asks the device for its screen and shows it.
-#[cfg(target_os = "macos")]
+#[cfg(video_host)]
 pub async fn watch(
     net: crate::link::Net,
     links: Arc<Links>,
@@ -178,7 +171,7 @@ pub async fn watch(
 
 /// What carries out the viewer's steps: where to dial, whom to tell, and the
 /// task showing the picture.
-#[cfg(target_os = "macos")]
+#[cfg(video_host)]
 struct Watching {
     net: crate::link::Net,
     links: Arc<Links>,
@@ -187,7 +180,7 @@ struct Watching {
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(video_host)]
 impl Watching {
     fn apply(&mut self, step: Step) {
         let name = self.peer.as_ref().map_or(String::new(), |p| p.name.clone());
@@ -204,13 +197,13 @@ impl Watching {
                 if let Some(peer) = self.peer.clone() {
                     let links = self.links.clone();
                     let follow =
-                        crate::view_mac::follow(self.net.clone(), links, peer, self.control.clone());
+                        crate::platform::os::view::follow(self.net.clone(), links, peer, self.control.clone());
                     self.task = Some(tokio::spawn(follow));
                 }
             }
             Step::Fail(why) => {
                 warn!(peer = %name, "cannot view it: {why}");
-                crate::pair::notify(&format!("Glide cannot view {name}"), &why);
+                Os::notify(&format!("DeskFerry cannot view {name}"), &why);
                 let _ = self.control.send(crate::input::Control::View(None));
             }
         }
@@ -218,14 +211,14 @@ impl Watching {
 }
 
 /// What runs while the Mac watches: the encoders and the streams they feed.
-#[cfg(not(target_os = "macos"))]
+#[cfg(video_client)]
 struct Sharing {
     tasks: [tokio::task::JoinHandle<()>; 2],
-    _video: backend::Encoder,
-    _sound: Option<backend::Sound>,
+    _video: <Screen as ShareScreen>::Encoder,
+    _sound: Option<Sound>,
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(video_client)]
 impl Drop for Sharing {
     fn drop(&mut self) {
         self.tasks.iter().for_each(|task| task.abort());
@@ -233,10 +226,8 @@ impl Drop for Sharing {
 }
 
 /// The peer's side: sends this machine's screen and sound when asked.
-#[cfg(not(target_os = "macos"))]
+#[cfg(video_client)]
 pub async fn share(links: Arc<Links>, mut events: UnboundedReceiver<Event>) {
-    use backend::Screen;
-
     let mut screen: Option<Screen> = None;
     let mut sharing: Option<Sharing> = None;
     while let Some(event) = events.recv().await {
@@ -245,15 +236,13 @@ pub async fn share(links: Arc<Links>, mut events: UnboundedReceiver<Event>) {
                 // The old one goes first: it may hold the headless monitor
                 // and the null sink the new one is about to make.
                 sharing = None;
-                // Only Linux's screen has something to undo when dropped.
-                #[cfg_attr(windows, allow(clippy::drop_non_drop))]
-                drop(screen.take());
+                screen.take();
                 let prepared = tokio::task::spawn_blocking(Screen::prepare)
                     .await
                     .unwrap_or_else(|e| Err(e.into()));
                 let reply = prepared
                     .as_ref()
-                    .map(|s| s.mode)
+                    .map(Screen::mode)
                     .map_err(|e| format!("{e:#}"));
                 match &reply {
                     Ok(_) => info!(%peer, "asked for this screen"),
@@ -286,22 +275,24 @@ pub async fn share(links: Arc<Links>, mut events: UnboundedReceiver<Event>) {
 
 /// A full queue means the network is behind: the newest sound waits for
 /// nothing older than about this many chunks.
-#[cfg(not(target_os = "macos"))]
+#[cfg(video_client)]
 const SOUND_QUEUE: usize = 8;
+/// The most the shared screen gets, in bits per second; less while the
+/// network is behind.
+#[cfg(video_client)]
+const BITRATE: u32 = 30_000_000;
 
-#[cfg(not(target_os = "macos"))]
-fn start(screen: &backend::Screen, conn: Connection) -> Result<Sharing> {
-    use backend::{Encoder, Sound};
-
+#[cfg(video_client)]
+fn start(screen: &Screen, conn: Connection) -> Result<Sharing> {
     conn.set_send_window(crate::link::VIDEO_SEND_WINDOW);
-    let slot = Arc::new(crate::display::Slot::default());
-    let video = Encoder::start(screen, slot.clone())?;
+    let slot = Arc::new(crate::display::Slot::new(BITRATE));
+    let video = screen.encode(slot.clone())?;
     let (chunks, queued) = tokio::sync::mpsc::channel(SOUND_QUEUE);
     // Without sound the view still works; the sound stream then just ends.
     let sound = Sound::start(chunks)
         .inspect_err(|e| warn!("sharing the screen without sound: {e:#}"))
         .ok();
-    let tag = if sound.as_ref().is_some_and(|s| s.opus) { OPUS } else { SOUND };
+    let tag = if sound.as_ref().is_some_and(Sound::is_opus) { OPUS } else { SOUND };
     let tasks = [
         tokio::spawn(send_video(conn.clone(), slot)),
         tokio::spawn(send_sound(conn, queued, tag)),
@@ -313,11 +304,11 @@ fn start(screen: &backend::Screen, conn: Connection) -> Result<Sharing> {
     })
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(video_client)]
 async fn send_video(conn: Connection, slot: Arc<crate::display::Slot>) {
     let sent: Result<()> = async {
         let mut send = open_stream(&conn, VIDEO).await?;
-        crate::display::send_frames(&mut send, &slot).await
+        crate::display::send_frames(&conn, &mut send, &slot).await
     }
     .await;
     if let Err(e) = sent {
@@ -325,7 +316,7 @@ async fn send_video(conn: Connection, slot: Arc<crate::display::Slot>) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(video_client)]
 async fn send_sound(conn: Connection, mut queued: tokio::sync::mpsc::Receiver<Vec<u8>>, tag: u8) {
     let sent: Result<()> = async {
         let mut send = open_stream(&conn, tag).await?;
@@ -428,7 +419,7 @@ mod tests {
 
     /// Whether the Mac took the sound for Opus.
     async fn cross_view_connection(sound_tag: u8) -> Result<bool> {
-        let name = format!("glide-view-{}-{sound_tag}", std::process::id());
+        let name = format!("deskferry-view-{}-{sound_tag}", std::process::id());
         let dir = std::env::temp_dir().join(name);
         let (linux, mac, peer) = crate::link::loopback(&dir)?;
         let (accepted, dialed) = tokio::join!(

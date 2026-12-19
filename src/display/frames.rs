@@ -1,16 +1,23 @@
 //! The frame pipe: the one-frame slot between encoder and network, and how
 //! frames are written to and read from a video stream.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
-use quinn::{RecvStream, SendStream};
+use quinn::{Connection, RecvStream, SendStream};
 use tokio::sync::Notify;
+
+use super::rate::Rate;
 
 /// A frame can be a keyframe of a busy 4K screen; anything past this is a
 /// desynchronised stream, not a frame.
 const MAX_FRAME: usize = 16 << 20;
+/// At most one keyframe asked for in this long. A keyframe is the biggest
+/// frame there is: asking for one at every drop on a link that is behind
+/// only buries it deeper. (Spacing them out is TailRemote's idea too.)
+const KEY_SPACING: Duration = Duration::from_millis(500);
 
 /// One encoded frame, as Annex-B NAL units.
 #[derive(Debug, PartialEq)]
@@ -26,29 +33,63 @@ pub struct Frame {
 /// alone would smear the picture — and everything after is dropped too until
 /// the keyframe the encoder is asked for arrives. Latency can therefore never
 /// grow past about a frame.
-#[derive(Default)]
+///
+/// The slot also carries the bitrate the network can take (see `rate.rs`)
+/// from the sender back to the encoder.
 pub struct Slot {
     state: Mutex<SlotState>,
     ready: Notify,
     want_key: AtomicBool,
+    dropped: AtomicBool,
+    /// The encoder's bitrate, set at start and never exceeded.
+    ceiling: u32,
+    /// A bitrate for the encoder to switch to; 0 when there is none.
+    bitrate: AtomicU32,
 }
 
 #[derive(Default)]
 struct SlotState {
     frame: Option<Frame>,
     waiting_for_key: bool,
+    asked_key: Option<Instant>,
 }
 
 impl Slot {
+    pub fn new(ceiling: u32) -> Self {
+        Self {
+            state: Mutex::default(),
+            ready: Notify::new(),
+            want_key: AtomicBool::new(false),
+            dropped: AtomicBool::new(false),
+            ceiling,
+            bitrate: AtomicU32::new(0),
+        }
+    }
+
+    /// The bitrate the encoder starts at, in bits per second.
+    pub fn ceiling(&self) -> u32 {
+        self.ceiling
+    }
+
     /// Called from the encoder's thread.
     pub fn push(&self, frame: Frame) {
+        self.push_at(frame, Instant::now());
+    }
+
+    fn push_at(&self, frame: Frame, now: Instant) {
         let mut state = self.state.lock().unwrap();
         if state.frame.is_some() {
             state.frame = None;
             state.waiting_for_key = true;
-            self.want_key.store(true, Ordering::Relaxed);
+            self.dropped.store(true, Ordering::Relaxed);
         }
         if state.waiting_for_key && !frame.key {
+            // Asked here rather than at the drop, so one held back by the
+            // spacing still goes out with the first frame after it.
+            if state.asked_key.is_none_or(|at| now.duration_since(at) >= KEY_SPACING) {
+                state.asked_key = Some(now);
+                self.want_key.store(true, Ordering::Relaxed);
+            }
             return;
         }
         state.waiting_for_key = false;
@@ -67,12 +108,21 @@ impl Slot {
         }
     }
 
-    /// A new receiver knows nothing: start it from a keyframe.
+    /// A new receiver knows nothing: start it from a keyframe, at the full
+    /// bitrate again.
     pub fn restart(&self) {
         let mut state = self.state.lock().unwrap();
         state.frame = None;
         state.waiting_for_key = true;
+        state.asked_key = Some(Instant::now());
         self.want_key.store(true, Ordering::Relaxed);
+        self.dropped.store(false, Ordering::Relaxed);
+        self.bitrate.store(self.ceiling, Ordering::Relaxed);
+    }
+
+    /// The bitrate the encoder should switch to, if it changed. Clears it.
+    pub fn take_bitrate(&self) -> Option<u32> {
+        Some(self.bitrate.swap(0, Ordering::Relaxed)).filter(|&bps| bps != 0)
     }
 
     /// Whether the encoder should make its next frame a keyframe. Clears the
@@ -82,14 +132,21 @@ impl Slot {
     }
 }
 
-/// Drain the slot into a stream until the stream fails. A new receiver knows
-/// nothing, so it starts from a keyframe. Extend sends this way from the Mac,
-/// View Screen from the Linux end.
-pub async fn send_frames(send: &mut SendStream, slot: &Slot) -> Result<()> {
+/// Drain the slot into a stream until the stream fails, turning the encoder
+/// down while the connection is behind. A new receiver knows nothing, so it
+/// starts from a keyframe. Extend sends this way from the Mac, View Screen
+/// from the Linux and Windows end.
+pub async fn send_frames(conn: &Connection, send: &mut SendStream, slot: &Slot) -> Result<()> {
     slot.restart();
+    let mut rate = Rate::new(slot.ceiling, Instant::now());
     let mut count = 0u64;
     loop {
         let frame = slot.pop().await;
+        let (dropped, rtt) = (slot.dropped.swap(false, Ordering::Relaxed), conn.rtt());
+        if let Some(bps) = rate.update(Instant::now(), rtt, dropped) {
+            tracing::debug!(mbps = bps / 1_000_000, dropped, ?rtt, "video bitrate");
+            slot.bitrate.store(bps, Ordering::Relaxed);
+        }
         count += 1;
         if count == 1 || count.is_multiple_of(600) {
             tracing::info!(
@@ -155,7 +212,7 @@ mod tests {
     /// boundaries and keyframe flags included.
     #[tokio::test(flavor = "multi_thread")]
     async fn frames_cross_a_video_connection_intact() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("glide-video-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskferry-video-{}", std::process::id()));
         let (receiver, sender, peer) = crate::link::loopback(&dir)?;
 
         let frames: Vec<Frame> = (0..50u8)
@@ -191,7 +248,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_prompt_sender_gets_every_frame() {
-        let slot = Slot::default();
+        let slot = Slot::new(1);
         slot.push(frame(true, 1));
         assert_eq!(slot.pop().await, frame(true, 1));
         slot.push(frame(false, 2));
@@ -203,7 +260,7 @@ mod tests {
     /// frames and everything up to the next keyframe, and asks for one.
     #[tokio::test]
     async fn a_slow_sender_drops_to_the_next_keyframe() {
-        let slot = Slot::default();
+        let slot = Slot::new(1);
         slot.push(frame(true, 1));
         slot.push(frame(false, 2)); // 1 was never picked up
         assert!(slot.take_key_request(), "the encoder must be asked for a keyframe");
@@ -217,7 +274,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_keyframe_behind_a_stale_frame_still_goes_out() {
-        let slot = Slot::default();
+        let slot = Slot::new(1);
         slot.push(frame(false, 1));
         slot.push(frame(true, 2));
         assert_eq!(slot.pop().await, frame(true, 2));
@@ -225,11 +282,33 @@ mod tests {
 
     #[test]
     fn a_new_receiver_starts_from_a_keyframe() {
-        let slot = Slot::default();
+        let slot = Slot::new(30);
         slot.push(frame(true, 1));
         slot.restart();
         assert!(slot.take_key_request());
+        assert_eq!(slot.take_bitrate(), Some(30), "and at the full bitrate");
+        assert_eq!(slot.take_bitrate(), None);
         slot.push(frame(false, 2));
         assert!(slot.state.lock().unwrap().frame.is_none());
+    }
+
+    /// A link that stays behind drops a frame every frame; it must not get a
+    /// keyframe every frame too. The one held back is asked for as soon as
+    /// the spacing allows, or the slot would wait for a keyframe forever.
+    #[test]
+    fn keyframes_are_asked_for_at_most_twice_a_second() {
+        let slot = Slot::new(1);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        slot.push_at(frame(true, 1), at(0));
+        slot.push_at(frame(false, 2), at(16));
+        assert!(slot.take_key_request());
+        slot.push_at(frame(true, 3), at(33));
+        slot.push_at(frame(false, 4), at(50)); // the keyframe was never picked up
+        assert!(!slot.take_key_request(), "too soon after the last one");
+        slot.push_at(frame(false, 5), at(300));
+        assert!(!slot.take_key_request());
+        slot.push_at(frame(false, 6), at(520));
+        assert!(slot.take_key_request(), "the held-back request goes out once the spacing allows");
     }
 }

@@ -14,26 +14,30 @@
 //! Video never shares a connection with input. It rides a connection of its
 //! own (see `link.rs`), and the sender keeps at most one frame waiting: when it
 //! falls behind it throws frames away and asks the encoder for a keyframe,
-//! trading one stuttered frame for latency that never builds up.
+//! trading one stuttered frame for latency that never builds up. It also
+//! turns the encoder's bitrate down while the network is full and back up
+//! once it is calm (`rate.rs`), so falling behind is rare in the first place.
+//! `bitrate_mbps` is the ceiling.
 
 use quinn::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::proto::Msg;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(video_client)]
 mod client;
 mod frames;
+mod rate;
 mod rules;
-#[cfg(target_os = "macos")]
+#[cfg(video_host)]
 mod server;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(video_client)]
 pub use client::show;
 #[cfg(test)]
 pub(crate) use frames::write_frame;
 pub use frames::{recv_frames, send_frames, Frame, Slot};
-#[cfg(target_os = "macos")]
+#[cfg(video_host)]
 pub use server::host;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
@@ -93,11 +97,11 @@ impl Default for Settings {
 /// the input session, which already sees every link change and message.
 pub enum Event {
     /// Show the display on this device now, or on none.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(video_host), allow(dead_code))]
     Target(Option<crate::Peer>),
-    Link(#[cfg_attr(not(target_os = "macos"), allow(dead_code))] String, bool),
+    Link(#[cfg_attr(not(video_host), allow(dead_code))] String, bool),
     Msg(String, Msg),
     /// A peer opened a video connection to us.
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(not(video_client), allow(dead_code))]
     Video(String, Connection),
 }

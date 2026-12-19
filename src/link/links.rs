@@ -8,8 +8,8 @@ use std::sync::Mutex;
 use quinn::Connection;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::trust::parse_fingerprint;
-use super::{FORGOTTEN, OFF};
+use super::trust::{hex, parse_fingerprint};
+use super::{FORGOTTEN, OFF, REPLACED};
 use crate::proto::Msg;
 use crate::Peer;
 
@@ -30,6 +30,8 @@ pub struct Links {
     /// Off. On a server: switched off by its owner, never dialed, refused.
     /// On a client: the server said so; dialed only once a minute to check.
     off: Mutex<HashSet<String>>,
+    /// Certificates this server forgot, let in only to be told so.
+    forgotten: Mutex<HashSet<String>>,
     pub(super) server: bool,
 }
 
@@ -37,6 +39,16 @@ impl Links {
     pub fn new(peers: Vec<Peer>, server: bool) -> Self {
         let off = peers.iter().filter(|p| server && !p.enabled).map(|p| p.name.clone()).collect();
         Self { roster: Mutex::new(peers), off: Mutex::new(off), server, ..Default::default() }
+    }
+
+    /// The devices forgotten in earlier runs, from the config.
+    pub fn with_forgotten(self, fingerprints: &[String]) -> Self {
+        self.forgotten.lock().unwrap().extend(fingerprints.iter().filter_map(|f| canonical(f)));
+        self
+    }
+
+    pub(super) fn was_forgotten(&self, fingerprint: &str) -> bool {
+        self.forgotten.lock().unwrap().contains(fingerprint)
     }
 
     pub fn set_off(&self, peer: &str, off: bool) {
@@ -63,6 +75,9 @@ impl Links {
     /// A newly paired device, or a re-paired one replacing its old entry. A
     /// link under the old certificate is closed: it no longer proves anything.
     pub fn upsert(&self, peer: Peer) {
+        if let Some(fingerprint) = canonical(&peer.fingerprint) {
+            self.forgotten.lock().unwrap().remove(&fingerprint);
+        }
         let mut roster = self.roster.lock().unwrap();
         match roster.iter_mut().find(|p| p.name == peer.name) {
             Some(old) => {
@@ -70,14 +85,21 @@ impl Links {
                 *old = peer.clone();
                 drop(roster);
                 if rekeyed {
-                    self.disconnect(&peer.name, FORGOTTEN);
+                    // Not FORGOTTEN: a daemon still on the old certificate
+                    // would delete the pairing `deskferry join` just wrote.
+                    self.disconnect(&peer.name, REPLACED);
                 }
             }
             None => roster.push(peer),
         }
     }
 
+    /// A linked device hears it now, through the close code; one that is away
+    /// when it next dials.
     pub fn forget(&self, name: &str) {
+        if let Some(fingerprint) = self.peer(name).filter(|_| self.server).and_then(|p| canonical(&p.fingerprint)) {
+            self.forgotten.lock().unwrap().insert(fingerprint);
+        }
         self.roster.lock().unwrap().retain(|p| p.name != name);
         self.set_off(name, false);
         self.disconnect(name, FORGOTTEN);
@@ -86,7 +108,12 @@ impl Links {
     /// Close the link to a peer now, telling it why.
     pub fn disconnect(&self, name: &str, code: u32) {
         if let Some(conn) = self.conns.lock().unwrap().remove(name) {
-            conn.close(code.into(), if code == OFF { b"turned off" } else { b"forgotten" });
+            let why: &[u8] = match code {
+                OFF => b"turned off",
+                FORGOTTEN => b"forgotten",
+                _ => b"replaced",
+            };
+            conn.close(code.into(), why);
         }
     }
 
@@ -150,6 +177,11 @@ impl Links {
         self.conns.lock().unwrap().remove(peer);
         true
     }
+}
+
+/// A fingerprint as `peer_fingerprint` writes it, however the config has it.
+fn canonical(fingerprint: &str) -> Option<String> {
+    parse_fingerprint(fingerprint).ok().map(|f| hex(&f))
 }
 
 #[cfg(test)]

@@ -8,14 +8,13 @@ use quinn::Connection;
 use tracing::{info, warn};
 
 use super::{recv_frames, Event};
-#[cfg(all(unix, not(target_os = "macos")))]
-use crate::display_linux::{Player, Screen};
-#[cfg(windows)]
-use crate::display_windows::{Player, Screen};
+use crate::platform::{DisplayPlayer, DisplayScreen, Os, VideoClient};
 use crate::proto::{Msg, Show};
 
+type Screen = <Os as VideoClient>::Display;
+type Player = <Screen as DisplayScreen>::Player;
+
 /// The client's side: shows whatever the server streams, where it is told to.
-#[cfg(not(target_os = "macos"))]
 pub async fn show(
     links: Arc<crate::link::Links>,
     status: Arc<crate::status::Status>,
@@ -30,7 +29,7 @@ pub async fn show(
             Event::Msg(peer, Msg::Display(Show::On { workspace })) => {
                 info!(%peer, workspace, "asked to show the extended display");
                 let answer = Screen::prepare(workspace);
-                let reply = answer.as_ref().map(|s| s.mode).map_err(|e| e.to_string());
+                let reply = answer.as_ref().map(Screen::mode).map_err(|e| e.to_string());
                 if let Err(why) = &reply {
                     warn!(%peer, "cannot show the extended display: {why}");
                 }
@@ -52,7 +51,7 @@ pub async fn show(
                 if let Some((_, old)) = player.take() {
                     old.abort();
                 }
-                match Player::start(&at.output) {
+                match at.play() {
                     Ok(started) => {
                         at.enter();
                         let started = Arc::new(started);

@@ -56,14 +56,14 @@ struct InputCaptureState {
     enter_position: Option<CGPoint>,
     /// bounds of the input capture area
     bounds: Bounds,
-    /// glide: which display the barrier belongs to, as an index into the
+    /// deskferry: which display the barrier belongs to, as an index into the
     /// active display list. `None` means the union of every display, which is
     /// what upstream always did. With a value, an edge belongs to that one
     /// screen, so a peer can sit above a display that is not the topmost.
     only_display: Option<usize>,
     /// current state of modifier keys
     modifier_state: XMods,
-    /// glide: the toggle chord is down, waiting for its keys to be let go.
+    /// deskferry: the toggle chord is down, waiting for its keys to be let go.
     chord_armed: bool,
 }
 
@@ -98,7 +98,7 @@ impl InputCaptureState {
         let relative_y = event.get_double_value_field(EventField::MOUSE_EVENT_DELTA_Y);
 
         for &position in self.active_clients.iter() {
-            // glide: the cursor must be on the barrier's own screen, otherwise
+            // deskferry: the cursor must be on the barrier's own screen, otherwise
             // a taller neighbour would trip a barrier that is not its own.
             let along_x = location.x >= self.bounds.xmin && location.x <= self.bounds.xmax;
             let along_y = location.y >= self.bounds.ymin && location.y <= self.bounds.ymax;
@@ -119,7 +119,7 @@ impl InputCaptureState {
         let active_ids =
             CGDisplay::active_displays().map_err(MacosCaptureCreationError::ActiveDisplays)?;
         self.bounds = Bounds::default();
-        // glide: narrow the list to the chosen screen when there is one.
+        // deskferry: narrow the list to the chosen screen when there is one.
         let chosen: Vec<u32> = match self.only_display.and_then(|i| active_ids.get(i).copied()) {
             Some(id) => vec![id],
             None => active_ids.clone(),
@@ -141,7 +141,7 @@ impl InputCaptureState {
         Ok(())
     }
 
-    /// glide: put later barriers on this display only.
+    /// deskferry: put later barriers on this display only.
     fn set_only_display(&mut self, index: Option<usize>) {
         self.only_display = index;
         if let Err(e) = self.update_bounds() {
@@ -149,7 +149,7 @@ impl InputCaptureState {
         }
     }
 
-    /// glide: the edge the toggle chord goes through.
+    /// deskferry: the edge the toggle chord goes through.
     // ponytail: first armed edge wins, cycle through them once a server has
     // several peers.
     fn send_position(&self) -> Option<Position> {
@@ -199,7 +199,7 @@ impl InputCaptureState {
                     self.show_cursor()?;
                     self.current_pos = None;
                 }
-                // glide: keys let go from here on are not seen, so whatever
+                // deskferry: keys let go from here on are not seen, so whatever
                 // was held would read as still held on the next capture.
                 self.modifier_state = XMods::empty();
                 self.chord_armed = false;
@@ -252,7 +252,7 @@ impl InputCaptureState {
     }
 }
 
-/// glide: the chord that toggles input between the machines without touching
+/// deskferry: the chord that toggles input between the machines without touching
 /// the mouse: Ctrl+Option+Cmd.
 fn toggle_chord_flags() -> CGEventFlags {
     CGEventFlags::CGEventFlagControl
@@ -260,7 +260,7 @@ fn toggle_chord_flags() -> CGEventFlags {
         | CGEventFlags::CGEventFlagCommand
 }
 
-/// glide: true when the toggle chord was just pressed and let go. It fires on
+/// deskferry: true when the toggle chord was just pressed and let go. It fires on
 /// the last key up, so whichever machine has the keyboard sees every modifier
 /// released. Adding Shift cancels it: that is the session's emergency release.
 fn toggle_chord(armed: &mut bool, event_type: &CGEventType, flags: CGEventFlags) -> bool {
@@ -279,14 +279,14 @@ fn toggle_chord(armed: &mut bool, event_type: &CGEventType, flags: CGEventFlags)
     }
 }
 
-/// glide: where the cursor is now. A keyboard event's own location is not
+/// deskferry: where the cursor is now. A keyboard event's own location is not
 /// documented, so ask for a fresh event's.
 fn cursor_location() -> Option<CGPoint> {
     let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState).ok()?;
     Some(CGEvent::new(source).ok()?.location())
 }
 
-/// glide: the Linux key code for a macOS virtual key code. View Screen's
+/// deskferry: the Linux key code for a macOS virtual key code. View Screen's
 /// window reads keys from AppKit instead of this tap and maps them the same way.
 pub fn linux_key(mac: u16) -> Option<u32> {
     KeyMap::from_key_mapping(KeyMapping::Mac(mac)).ok().map(|k| k.evdev as u32)
@@ -566,7 +566,7 @@ fn create_event_tap<'a>(
                 let _ = CGDisplay::show_cursor(&CGDisplay::main());
                 state.current_pos = None;
             }
-            // glide: try_send, never blocking_send — see the channel comment.
+            // deskferry: try_send, never blocking_send — see the channel comment.
             if let Err(e) = notify_tx.try_send(ProducerEvent::EventTapDisabled) {
                 log::error!("Failed to send notification: {e}");
             }
@@ -598,12 +598,12 @@ fn create_event_tap<'a>(
             ) {
                 state.reset_cursor().unwrap_or_else(|e| log::warn!("{e}"));
             }
-            // glide: after the key up above, so the peer sees it let go too.
+            // deskferry: after the key up above, so the peer sees it let go too.
             if toggled {
                 res_events.push(CaptureEvent::Toggle);
             }
         } else if toggled {
-            // glide: the cursor stays put and comes back where it was. Nothing
+            // deskferry: the cursor stays put and comes back where it was. Nothing
             // armed (no link, paused, extending) means there is nowhere to go.
             if let (Some(new_pos), Some(here)) = (state.send_position(), cursor_location()) {
                 state.enter_position = Some(here);
@@ -625,7 +625,7 @@ fn create_event_tap<'a>(
                     .start_capture(cg_ev, new_pos)
                     .unwrap_or_else(|e| log::warn!("{e}"));
                 res_events.push(CaptureEvent::Begin);
-                // glide: was a blocking_send with an `.expect`. Blocking here
+                // deskferry: was a blocking_send with an `.expect`. Blocking here
                 // stalls every application's input; panicking here kills the
                 // tap thread and leaves the cursor hidden.
                 if let Err(e) = notify_tx.try_send(ProducerEvent::Grab(new_pos)) {
@@ -634,14 +634,14 @@ fn create_event_tap<'a>(
             }
         }
 
-        // glide: the state lock is held by every system event this tap sees,
+        // deskferry: the state lock is held by every system event this tap sees,
         // and the consumer needs it to process a release. Holding it across a
         // send that can wait is what wedged the whole machine.
         drop(state);
 
         if let Some(pos) = capture_position {
             res_events.iter().for_each(|e| {
-                // glide: try_send, not blocking_send. A full channel means the
+                // deskferry: try_send, not blocking_send. A full channel means the
                 // consumer is behind; dropping a motion event costs a little
                 // cursor accuracy, while waiting costs the user their keyboard
                 // until they reboot. An error is also expected once the
@@ -759,7 +759,7 @@ extern "C" fn display_reconfiguration_callback(_display: u32, flags: u32, user_i
     // freed. The callback only fires while the run loop is running
     // on that thread, so we know the box is live here.
     let sender = unsafe { &*(user_info as *const Sender<ProducerEvent>) };
-    // glide: try_send, never blocking_send — a run-loop callback that waits
+    // deskferry: try_send, never blocking_send — a run-loop callback that waits
     // stalls everything else scheduled on that run loop.
     if let Err(e) = sender.try_send(ProducerEvent::DisplayReconfigured) {
         log::warn!("failed to notify display reconfiguration: {e}");
@@ -770,7 +770,7 @@ pub struct MacOSInputCapture {
     event_rx: Receiver<(Position, CaptureEvent)>,
     notify_tx: Sender<ProducerEvent>,
     run_loop: CFRunLoop,
-    /// glide: shared with the event tap thread, so the barrier can be moved to
+    /// deskferry: shared with the event tap thread, so the barrier can be moved to
     /// a single display after the capture is already running.
     state: Arc<Mutex<InputCaptureState>>,
 }
@@ -780,9 +780,9 @@ impl MacOSInputCapture {
         request_macos_capture_permissions()?;
 
         let state = Arc::new(Mutex::new(InputCaptureState::new()?));
-        // glide: keep a handle for the public API; the tap thread takes the rest.
+        // deskferry: keep a handle for the public API; the tap thread takes the rest.
         let shared_state = state.clone();
-        // glide: deep enough that a normal hitch in the consumer never fills
+        // deskferry: deep enough that a normal hitch in the consumer never fills
         // it. The tap callback drops events rather than waiting when it does:
         // this tap sits in the system's input path, so a callback that blocks
         // freezes the keyboard and mouse for every application, not just this
@@ -880,7 +880,7 @@ impl Drop for MacOSInputCapture {
 
 #[async_trait]
 impl Capture for MacOSInputCapture {
-    /// glide: confine the barriers to one display.
+    /// deskferry: confine the barriers to one display.
     async fn restrict_to_display(&mut self, index: Option<usize>) {
         self.state.lock().await.set_only_display(index);
     }

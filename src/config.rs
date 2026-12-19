@@ -3,9 +3,10 @@
 //! back to it.
 
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result};
+use tracing::{info, warn};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +21,10 @@ pub struct Config {
     /// Address to listen on
     #[serde(default = "default_listen")]
     pub listen: SocketAddr,
+    /// Certificates of devices this server forgot. One that was away then is
+    /// told when it next connects, so it unpairs too. Pairing again clears it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forgotten: Vec<String>,
     /// The extended display. Only a server's is read: the client is told.
     #[serde(default)]
     pub display: display::Settings,
@@ -45,7 +50,7 @@ pub struct Peer {
     pub name: String,
     /// Every address this peer may be reachable on: wired first, then wireless
     pub addrs: Vec<SocketAddr>,
-    /// The peer's certificate fingerprint, from `glide fingerprint` on that machine
+    /// The peer's certificate fingerprint, from `deskferry fingerprint` on that machine
     pub fingerprint: String,
     /// Which edge of this screen the peer's screen sits on
     pub position: Side,
@@ -102,21 +107,6 @@ pub(crate) fn default_listen() -> SocketAddr {
     "0.0.0.0:4242".parse().unwrap()
 }
 
-pub(crate) fn config_dir() -> PathBuf {
-    // Windows keeps per-user settings under %APPDATA%; there is no $HOME to
-    // speak of.
-    #[cfg(windows)]
-    {
-        let appdata = std::env::var("APPDATA").expect("APPDATA is not set");
-        Path::new(&appdata).join("glide")
-    }
-    #[cfg(not(windows))]
-    {
-        let home = std::env::var("HOME").expect("HOME is not set");
-        Path::new(&home).join(".config/glide")
-    }
-}
-
 /// Move a peer's screen to another edge and remember it. The menu bar calls
 /// this, so the arrangement survives a restart.
 pub fn set_position(path: &Path, peer_name: &str, side: Side, display: Option<usize>) -> Result<()> {
@@ -134,7 +124,7 @@ pub fn set_position(path: &Path, peer_name: &str, side: Side, display: Option<us
 
 /// Every device that is switched on, with its place, for the arrange window.
 /// An Off device has no edge, so it has nothing to arrange.
-#[cfg(target_os = "macos")]
+#[cfg(app)]
 pub fn arrange_peers(path: &Path) -> Result<Vec<(String, Side, Option<usize>)>> {
     Ok(load(path)?.peers.into_iter().filter(|p| p.enabled).map(|p| (p.name, p.position, p.display)).collect())
 }
@@ -164,6 +154,7 @@ pub fn set_extend(path: &Path, target: Option<&str>) -> Result<()> {
 /// address and left where it was.
 pub fn add_peer(path: &Path, name: &str, fingerprint: &str, addr: SocketAddr, screens: &[screens::Screen]) -> Result<Peer> {
     let mut config = load(path)?;
+    config.forgotten.retain(|f| f != fingerprint);
     let peer = match config.peers.iter_mut().find(|p| p.name == name) {
         Some(peer) => {
             peer.fingerprint = fingerprint.to_string();
@@ -224,9 +215,13 @@ fn outer(screens: &[screens::Screen], i: usize, side: Side) -> bool {
     })
 }
 
-/// Drop a device from the config: its certificate is no longer trusted.
+/// Drop a device from the config: its certificate is no longer trusted. A
+/// server remembers it as forgotten.
 pub fn forget_peer(path: &Path, peer_name: &str) -> Result<()> {
     let mut config = load(path)?;
+    if config.role == Role::Server {
+        config.forgotten.extend(config.peers.iter().filter(|p| p.name == peer_name).map(|p| p.fingerprint.clone()));
+    }
     config.peers.retain(|p| p.name != peer_name);
     if config.display.extend.as_deref() == Some(peer_name) {
         config.display.extend = None;
@@ -282,7 +277,7 @@ pub fn set_peer_side(path: &Path, peer_name: &str, side: Side) -> Result<()> {
 
 pub(crate) fn load(path: &Path) -> Result<Config> {
     let text = std::fs::read_to_string(path).with_context(|| {
-        format!("no config at {}, run `glide init --name <name> --role <server|client>`", path.display())
+        format!("no config at {}, run `deskferry init --name <name> --role <server|client>`", path.display())
     })?;
     // `role` is the one field with no default: guessing it wrong would either
     // hand the other machine control of this one or share nothing at all.
@@ -291,13 +286,45 @@ pub(crate) fn load(path: &Path) -> Result<Config> {
     })
 }
 
+/// The project was called glide, and kept its config, certificate and key in a
+/// folder of that name next to this one. Moves it over once, so a machine
+/// keeps its pairings across the rename.
+///
+/// shortcut: one rename's worth of history; delete once every machine has
+/// run DeskFerry.
+pub fn adopt_old_config(dir: &Path) {
+    let old = dir.with_file_name("glide");
+    if dir.exists() || !old.is_dir() {
+        return;
+    }
+    match std::fs::rename(&old, dir) {
+        Ok(()) => info!(from = %old.display(), to = %dir.display(), "moved the config left by glide"),
+        Err(e) => warn!(from = %old.display(), "cannot move the config left by glide: {e}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn an_old_config_moves_over_once() {
+        let root = std::env::temp_dir().join(format!("deskferry-adopt-{}", std::process::id()));
+        let (old, new) = (root.join("glide"), root.join("deskferry"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("key.der"), b"key").unwrap();
+        adopt_old_config(&new);
+        assert_eq!(std::fs::read(new.join("key.der")).unwrap(), b"key");
+        assert!(!old.exists());
+        std::fs::create_dir_all(&old).unwrap();
+        adopt_old_config(&new);
+        assert!(old.exists(), "a folder already in place is never replaced");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn arranging_one_peer_leaves_the_others_alone() {
-        let path = std::env::temp_dir().join(format!("glide-config-test-{}.toml", std::process::id()));
+        let path = std::env::temp_dir().join(format!("deskferry-config-test-{}.toml", std::process::id()));
         std::fs::write(
             &path,
             "name = \"goldengate\"\nrole = \"server\"\n\
@@ -315,7 +342,7 @@ mod tests {
 
     #[test]
     fn a_pause_is_remembered_and_defaults_to_on() {
-        let path = std::env::temp_dir().join(format!("glide-config-pause-{}.toml", std::process::id()));
+        let path = std::env::temp_dir().join(format!("deskferry-config-pause-{}.toml", std::process::id()));
         std::fs::write(
             &path,
             "name = \"goldengate\"\nrole = \"server\"\n\
@@ -333,7 +360,7 @@ mod tests {
 
     #[test]
     fn control_defaults_to_off_and_is_remembered() {
-        let path = std::env::temp_dir().join(format!("glide-config-control-{}.toml", std::process::id()));
+        let path = std::env::temp_dir().join(format!("deskferry-config-control-{}.toml", std::process::id()));
         std::fs::write(
             &path,
             "name = \"goldengate\"\nrole = \"server\"\n\
@@ -369,7 +396,7 @@ mod tests {
 
     #[test]
     fn pairing_adds_or_rekeys_and_forgetting_removes() {
-        let path = std::env::temp_dir().join(format!("glide-config-pair-{}.toml", std::process::id()));
+        let path = std::env::temp_dir().join(format!("deskferry-config-pair-{}.toml", std::process::id()));
         std::fs::write(
             &path,
             "name = \"goldengate\"\nrole = \"server\"\n[display]\nmode = \"extend\"\n\
@@ -386,8 +413,11 @@ mod tests {
         set_extend(&path, Some("nullbyte")).unwrap();
         forget_peer(&path, "nullbyte").unwrap();
         let config = load(&path).unwrap();
+        add_peer(&path, "nullbyte", "bb", "192.168.0.7:4242".parse().unwrap(), &screens).unwrap();
+        assert!(load(&path).unwrap().forgotten.is_empty(), "paired again");
         let _ = std::fs::remove_file(&path);
         assert_eq!(config.peers.len(), 1);
         assert_eq!(extend_target(&config).map(|p| p.name), None, "forgetting the extended device stops extending");
+        assert_eq!(config.forgotten, ["bb"], "remembered, so it can be told when it next connects");
     }
 }

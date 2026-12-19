@@ -1,4 +1,4 @@
-//! A small file the daemon keeps current so anything else — `glide status`, the
+//! A small file the daemon keeps current so anything else — `deskferry status`, the
 //! macOS menu bar, a waybar module — can show what is happening without talking
 //! to the daemon or costing it a thread.
 
@@ -8,6 +8,7 @@ use std::sync::Mutex;
 
 use anyhow::Result;
 
+use crate::platform::{Os, Platform};
 use crate::screens::Screen;
 
 /// One peer as this machine sees it: is the link up, how fast, is it paused.
@@ -107,15 +108,8 @@ impl State {
         self.peers.iter().enumerate().max_by_key(|(i, p)| (rank(&self.mode_of(p), p.paused), std::cmp::Reverse(*i))).map(|(_, p)| p)
     }
 
-    pub fn peer_mut(&mut self, name: &str) -> &mut PeerState {
-        let i = match self.peers.iter().position(|p| p.name == name) {
-            Some(i) => i,
-            None => {
-                self.peers.push(PeerState::new(name));
-                self.peers.len() - 1
-            }
-        };
-        &mut self.peers[i]
+    fn peer_mut(&mut self, name: &str) -> Option<&mut PeerState> {
+        self.peers.iter_mut().find(|p| p.name == name)
     }
 
     /// Mode of the focus peer; offline with no peers at all.
@@ -136,7 +130,7 @@ impl State {
     }
 
     /// The one line at the top of the server's menu, first match wins.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(app), allow(dead_code))]
     pub fn menu_summary(&self) -> String {
         let linked = self.peers.iter().filter(|p| p.mode == "local").count();
         if self.denied {
@@ -180,17 +174,17 @@ impl State {
     pub fn tooltip(&self) -> String {
         let rtt = self.rtt_ms().map_or("no samples yet".into(), |r| format!("{r:.2} ms round trip"));
         if self.denied {
-            return "glide: grant Input Monitoring and Device Control to Glide, then restart it".into();
+            return "deskferry: grant Input Monitoring and Device Control to DeskFerry, then restart it".into();
         }
         if self.paused() {
-            return format!("glide: {} is paused", self.peer());
+            return format!("deskferry: {} is paused", self.peer());
         }
         match self.mode().as_str() {
-            "sending" => format!("glide: controlling {}, {rtt}", self.peer()),
-            "receiving" => format!("glide: {} is controlling this machine, {rtt}", self.peer()),
-            "local" => format!("glide: linked to {}, input is local, {rtt}", self.peer()),
-            "off" => format!("glide: turned off by {}", self.peer()),
-            _ => "glide: no peer connected".into(),
+            "sending" => format!("deskferry: controlling {}, {rtt}", self.peer()),
+            "receiving" => format!("deskferry: {} is controlling this machine, {rtt}", self.peer()),
+            "local" => format!("deskferry: linked to {}, input is local, {rtt}", self.peer()),
+            "off" => format!("deskferry: turned off by {}", self.peer()),
+            _ => "deskferry: no peer connected".into(),
         }
     }
 
@@ -199,7 +193,7 @@ impl State {
     /// same rounded square the Mac shows in its menu bar. `peers` lists every
     /// peer for a popover.
     pub fn json(&self, badge: bool) -> String {
-        let text = if badge { "G".to_string() } else { self.summary() };
+        let text = if badge { "D".to_string() } else { self.summary() };
         let peers: Vec<String> = self
             .peers
             .iter()
@@ -301,22 +295,9 @@ fn escape(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-pub fn path() -> PathBuf {
-    #[cfg(windows)]
-    {
-        let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
-        PathBuf::from(local).join("glide").join("status")
-    }
-    #[cfg(not(windows))]
-    {
-        let home = std::env::var("HOME").unwrap_or_default();
-        PathBuf::from(home).join(".cache/glide/status")
-    }
-}
-
 /// What the daemon last wrote. A missing file means nothing is running.
 pub fn read() -> State {
-    std::fs::read_to_string(path()).map(|t| State::decode(&t)).unwrap_or_default()
+    std::fs::read_to_string(Os::status_path()).map(|t| State::decode(&t)).unwrap_or_default()
 }
 
 /// The daemon's handle on that file. Writes only when something actually
@@ -337,7 +318,7 @@ impl Default for Status {
         Self {
             current: Mutex::default(),
             peer_screens: Mutex::default(),
-            file: path(),
+            file: Os::status_path(),
         }
     }
 }
@@ -360,7 +341,7 @@ impl Status {
 
     /// What the daemon knows right now, for an in-process reader: the macOS
     /// menu bar. Elsewhere the status file is the only reader.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(app), allow(dead_code))]
     pub fn snapshot(&self) -> State {
         self.current.lock().unwrap().clone()
     }
@@ -369,21 +350,37 @@ impl Status {
         self.peer_screens.lock().unwrap().insert(peer.to_string(), screens);
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(app), allow(dead_code))]
     pub fn screens_of(&self, peer: &str) -> Vec<Screen> {
         self.peer_screens.lock().unwrap().get(peer).cloned().unwrap_or_default()
     }
 
-    /// Change one peer, adding it (at the end) if this is the first word of it.
+    /// A configured or newly paired device gets its row (at the end). Nothing
+    /// else adds one: a link's last words arrive after its device is forgotten.
+    pub fn add_peer(&self, peer: &str, mode: &str) {
+        self.set(|s| {
+            if s.peer_mut(peer).is_none() {
+                s.peers.push(PeerState::new(peer));
+            }
+            s.peer_mut(peer).expect("just added").mode = mode.into();
+        });
+    }
+
+    /// Change one peer, if it has not been forgotten.
     pub fn set_peer(&self, peer: &str, change: impl FnOnce(&mut PeerState)) {
-        self.set(|s| change(s.peer_mut(peer)));
+        self.set(|s| {
+            if let Some(p) = s.peer_mut(peer) {
+                change(p);
+            }
+        });
     }
 
     pub fn offline(&self, peer: &str) {
         self.set(|s| {
-            let p = s.peer_mut(peer);
-            p.mode = "offline".into();
-            p.rtt_ms = None;
+            if let Some(p) = s.peer_mut(peer) {
+                p.mode = "offline".into();
+                p.rtt_ms = None;
+            }
             if s.active == peer {
                 s.flow = "local".into();
                 s.active.clear();
@@ -391,13 +388,13 @@ impl Status {
         });
     }
 
-    /// Whether this machine can capture and type at all.
     /// A forgotten device leaves the menu and the status file.
     pub fn remove_peer(&self, peer: &str) {
         self.set(|s| s.peers.retain(|p| p.name != peer));
         self.peer_screens.lock().unwrap().remove(peer);
     }
 
+    /// Whether this machine can capture and type at all.
     pub fn allowed(&self, allowed: bool) {
         self.set(|s| s.denied = !allowed);
     }
@@ -547,7 +544,7 @@ mod tests {
     #[test]
     fn the_badge_is_just_the_letter() {
         let state = one("sending", Some(2.0), false);
-        assert!(state.json(true).contains(r#""text":"G""#), "{}", state.json(true));
+        assert!(state.json(true).contains(r#""text":"D""#), "{}", state.json(true));
         assert!(state.json(false).contains("mybox"), "{}", state.json(false));
         // A denied machine says so through the class, whatever the mode is.
         let denied = State { denied: true, ..state };
@@ -566,13 +563,13 @@ mod tests {
 
     #[test]
     fn going_offline_ends_the_flow_with_that_peer() {
-        let status = Status::at(std::env::temp_dir().join(format!("glide-status-test-{}", std::process::id())));
+        let status = Status::at(std::env::temp_dir().join(format!("deskferry-status-test-{}", std::process::id())));
         status.set(|s| {
             s.flow = "sending".into();
             s.active = "anton".into();
         });
-        status.set_peer("anton", |p| p.mode = "local".into());
-        status.set_peer("anorak", |p| p.mode = "local".into());
+        status.add_peer("anton", "local");
+        status.add_peer("anorak", "local");
         status.offline("anton");
         let now = status.snapshot();
         assert_eq!((now.flow.as_str(), now.active.as_str()), ("local", ""));

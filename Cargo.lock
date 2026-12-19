@@ -415,6 +415,50 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7cd812cc2bc1d69d4764bd80df88b4317eaef9e773c75226407d9bc0876b211c"
 
 [[package]]
+name = "deskferry"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "block2",
+ "bytes",
+ "clap",
+ "clipboard-win",
+ "dispatch2",
+ "futures",
+ "gstreamer",
+ "gstreamer-app",
+ "image",
+ "input-capture",
+ "input-emulation",
+ "input-event",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-core-media",
+ "objc2-core-video",
+ "objc2-foundation",
+ "objc2-screen-capture-kit",
+ "objc2-video-toolbox",
+ "quinn",
+ "rcgen",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "toml 0.8.23",
+ "tracing",
+ "tracing-subscriber",
+ "wayland-client",
+ "wayland-protocols-wlr",
+ "windows",
+ "wl-clipboard-rs",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -806,50 +850,6 @@ checksum = "99b38907e67e40dec9b60f858bcada952598719cb512a13eb13d6cdcd16f8295"
 dependencies = [
  "libc",
  "system-deps",
-]
-
-[[package]]
-name = "glide"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arboard",
- "block2",
- "bytes",
- "clap",
- "clipboard-win",
- "dispatch2",
- "futures",
- "gstreamer",
- "gstreamer-app",
- "image",
- "input-capture",
- "input-emulation",
- "input-event",
- "libc",
- "objc2",
- "objc2-app-kit",
- "objc2-core-foundation",
- "objc2-core-media",
- "objc2-core-video",
- "objc2-foundation",
- "objc2-screen-capture-kit",
- "objc2-video-toolbox",
- "quinn",
- "rcgen",
- "ring",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "toml 0.8.23",
- "tracing",
- "tracing-subscriber",
- "wayland-client",
- "wayland-protocols-wlr",
- "windows",
- "wl-clipboard-rs",
 ]
 
 [[package]]

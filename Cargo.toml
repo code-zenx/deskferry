@@ -1,5 +1,5 @@
 [package]
-name = "glide"
+name = "deskferry"
 version = "0.1.0"
 edition = "2021"
 description = "Share one keyboard and mouse between a Mac and a Linux box over the LAN"
@@ -10,19 +10,20 @@ anyhow = "1"
 arboard = { version = "3", features = ["wayland-data-control"] }
 bytes = "1"
 clap = { version = "4", features = ["derive"] }
-# getifaddrs, for the addresses an invite lists; CLOCK_MONOTONIC on Linux.
-libc = "0.2"
 futures = "0.3"
 # Only the backends these machines actually use: libei on Hyprland, X11 on
 # nullbyte's Xfce, macOS natively. The remote-desktop portal is dead weight.
 # Forked: upstream puts a capture barrier on the union of every display, so a
 # peer can only sit off the outermost screen. vendor/ adds a per-display
-# barrier. See vendor/input-capture/GLIDE-CHANGES.md.
+# barrier. See vendor/input-capture/DESKFERRY-CHANGES.md.
 input-capture = { path = "vendor/input-capture", default-features = false, features = ["libei", "layer_shell", "x11"] }
 input-emulation = { version = "0.4", default-features = false, features = ["wlroots", "libei", "x11"] }
 input-event = "0.4"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
 rcgen = "0.13"
+# The invite secret, from the system's random generator. Already in the tree
+# through rustls.
+ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -31,6 +32,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signa
 toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(unix)'.dependencies]
+# getifaddrs, for the addresses an invite lists; CLOCK_MONOTONIC on Linux.
+libc = "0.2"
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 # Reads and writes the clipboard by MIME type, so an image crosses as the bytes
@@ -47,10 +52,8 @@ wayland-protocols-wlr = { version = "=0.3.12", features = ["client"] }
 
 
 [target.'cfg(windows)'.dependencies]
-# All four are already in the tree through arboard, input-capture and rustls;
-# naming them here only lets glide reach the parts it needs.
-# The invite secret: the system's random generator, there being no /dev/urandom.
-ring = "0.17"
+# All three are already in the tree through arboard and input-capture;
+# naming them here only lets deskferry reach the parts it needs.
 # Reads the registered "PNG" clipboard format as raw bytes, the Windows
 # counterpart of asking Wayland for image/png.
 clipboard-win = "5"
@@ -64,10 +67,12 @@ windows = { version = "0.61", features = [
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
     "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
     "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 # Extended display and View Screen, as on Linux. Optional at run time: the
-# DLLs are delay-loaded (build.rs), so glide runs without GStreamer installed.
+# DLLs are delay-loaded (build.rs), so deskferry runs without GStreamer installed.
 gstreamer = "0.25"
 gstreamer-app = "0.25"
 
