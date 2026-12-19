@@ -2,7 +2,7 @@
 //! and its sound as Opus (raw PCM without `opusenc`), for the Mac to show
 //! fullscreen.
 //!
-//! - **Hyprland**: frames come from wlr-screencopy (`capture_wayland.rs`). A
+//! - **Hyprland**: frames come from wlr-screencopy (`view/screencopy.rs`). A
 //!   box with no screen plugged in gets a headless monitor for as long as the
 //!   Mac watches, so there is something to draw on and to capture.
 //! - **X11**: `ximagesrc` captures the whole root window.
@@ -22,7 +22,10 @@ use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 
 use crate::display::{Frame, Slot};
+use crate::platform::{ShareScreen, ShareSound};
 use crate::proto::ScreenMode;
+
+mod screencopy;
 
 /// The headless monitor made for a box with no screen, by this name.
 const HEADLESS: &str = "GLIDE";
@@ -77,15 +80,17 @@ enum Source {
 /// The screen to send. Dropping it removes the headless monitor, if one was
 /// made for it.
 pub struct Screen {
-    pub mode: ScreenMode,
+    mode: ScreenMode,
     source: Source,
     headless: bool,
 }
 
-impl Screen {
+impl ShareScreen for Screen {
+    type Encoder = Encoder;
+
     /// Check everything needed is installed and pick the screen. Blocking: it
     /// may wait a moment for a new headless monitor to appear.
-    pub fn prepare() -> Result<Self> {
+    fn prepare() -> Result<Self> {
         gst::init()?;
         encoder()?;
         require("h264parse", "gst-plugins-bad")?;
@@ -94,6 +99,14 @@ impl Screen {
         } else {
             prepare_x11()
         }
+    }
+
+    fn mode(&self) -> ScreenMode {
+        self.mode
+    }
+
+    fn encode(&self, slot: Arc<Slot>) -> Result<Encoder> {
+        Encoder::start(self, slot)
     }
 }
 
@@ -106,7 +119,7 @@ impl Drop for Screen {
 }
 
 fn prepare_hyprland() -> Result<Screen> {
-    let created = crate::display_linux::focused_monitor().is_err();
+    let created = super::display::focused_monitor().is_err();
     if created {
         hyprctl(&["output", "create", "headless", HEADLESS])?;
     }
@@ -128,7 +141,7 @@ fn prepare_hyprland() -> Result<Screen> {
 fn wait_for_monitor() -> Result<(String, ScreenMode)> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     loop {
-        match crate::display_linux::focused_monitor() {
+        match super::display::focused_monitor() {
             Err(_) if std::time::Instant::now() < deadline => {
                 std::thread::sleep(std::time::Duration::from_millis(100))
             }
@@ -146,7 +159,7 @@ fn remove_headless() {
 /// `ximagesrc` captures the root window, which spans every monitor.
 fn prepare_x11() -> Result<Screen> {
     require("ximagesrc", "gst-plugins-good")?;
-    let screens = crate::screens::local();
+    let screens = super::screens::local();
     let w = screens
         .iter()
         .map(|s| s.x + s.w as i32)
@@ -190,12 +203,12 @@ fn encoder() -> Result<&'static str> {
 
 /// The screen, encoded and dropped into the slot frame by frame.
 pub struct Encoder {
-    capture: Option<crate::capture_wayland::Capture>,
+    capture: Option<screencopy::Capture>,
     pipeline: gst::Pipeline,
 }
 
 impl Encoder {
-    pub fn start(screen: &Screen, slot: Arc<Slot>) -> Result<Self> {
+    fn start(screen: &Screen, slot: Arc<Slot>) -> Result<Self> {
         let source = match &screen.source {
             // Blocks the capture thread while a frame waits, so frames are
             // taken no faster than they are encoded.
@@ -218,7 +231,7 @@ impl Encoder {
             }
         }
         appsink(&pipeline)?.set_callbacks(frames_into(slot, enc));
-        crate::display_linux::watch(&pipeline);
+        super::display::watch(&pipeline);
         pipeline.set_state(gst::State::Playing)?;
         let capture = match &screen.source {
             Source::Wayland(output) => {
@@ -226,7 +239,7 @@ impl Encoder {
                     .by_name("src")
                     .and_then(|e| e.downcast::<gst_app::AppSrc>().ok())
                     .context("no appsrc")?;
-                Some(crate::capture_wayland::Capture::start(
+                Some(screencopy::Capture::start(
                     output,
                     src,
                     screen.mode.hz,
@@ -280,14 +293,18 @@ pub struct Sound {
     module: String,
     previous: Option<String>,
     /// Whether `chunks` gets Opus packets rather than PCM.
-    pub opus: bool,
+    opus: bool,
 }
 
-impl Sound {
+impl ShareSound for Sound {
+    fn is_opus(&self) -> bool {
+        self.opus
+    }
+
     /// `chunks` gets one 10 ms Opus packet at a time, or about 10 ms of PCM
     /// without `opusenc`; when it is full, the chunk is dropped rather than
     /// waited for.
-    pub fn start(chunks: tokio::sync::mpsc::Sender<Vec<u8>>) -> Result<Self> {
+    fn start(chunks: tokio::sync::mpsc::Sender<Vec<u8>>) -> Result<Self> {
         gst::init()?;
         let source = format!("pulsesrc device={SINK}.monitor buffer-time=20000 latency-time=10000");
         let opus = gst::ElementFactory::find("opusenc").is_some();

@@ -8,6 +8,7 @@ use std::sync::Mutex;
 
 use anyhow::Result;
 
+use crate::platform::{Os, Platform};
 use crate::screens::Screen;
 
 /// One peer as this machine sees it: is the link up, how fast, is it paused.
@@ -129,7 +130,7 @@ impl State {
     }
 
     /// The one line at the top of the server's menu, first match wins.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(app), allow(dead_code))]
     pub fn menu_summary(&self) -> String {
         let linked = self.peers.iter().filter(|p| p.mode == "local").count();
         if self.denied {
@@ -294,22 +295,9 @@ fn escape(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-pub fn path() -> PathBuf {
-    #[cfg(windows)]
-    {
-        let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
-        PathBuf::from(local).join("glide").join("status")
-    }
-    #[cfg(not(windows))]
-    {
-        let home = std::env::var("HOME").unwrap_or_default();
-        PathBuf::from(home).join(".cache/glide/status")
-    }
-}
-
 /// What the daemon last wrote. A missing file means nothing is running.
 pub fn read() -> State {
-    std::fs::read_to_string(path()).map(|t| State::decode(&t)).unwrap_or_default()
+    std::fs::read_to_string(Os::status_path()).map(|t| State::decode(&t)).unwrap_or_default()
 }
 
 /// The daemon's handle on that file. Writes only when something actually
@@ -330,7 +318,7 @@ impl Default for Status {
         Self {
             current: Mutex::default(),
             peer_screens: Mutex::default(),
-            file: path(),
+            file: Os::status_path(),
         }
     }
 }
@@ -353,7 +341,7 @@ impl Status {
 
     /// What the daemon knows right now, for an in-process reader: the macOS
     /// menu bar. Elsewhere the status file is the only reader.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(app), allow(dead_code))]
     pub fn snapshot(&self) -> State {
         self.current.lock().unwrap().clone()
     }
@@ -362,7 +350,7 @@ impl Status {
         self.peer_screens.lock().unwrap().insert(peer.to_string(), screens);
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(app), allow(dead_code))]
     pub fn screens_of(&self, peer: &str) -> Vec<Screen> {
         self.peer_screens.lock().unwrap().get(peer).cloned().unwrap_or_default()
     }

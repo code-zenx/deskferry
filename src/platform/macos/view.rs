@@ -3,10 +3,10 @@
 //! window's view is backed by an `AVSampleBufferDisplayLayer`, which decodes
 //! H.264 on the media engine and draws it with no copies through this
 //! process. What the window does with the keyboard and mouse is
-//! `view_input_mac.rs`.
+//! `view/input.rs`.
 //!
 //! AVFoundation's classes are reached by name through the Objective-C
-//! runtime, the way `display_mac.rs` reaches `CGVirtualDisplay`, so no new
+//! runtime, the way `display.rs` reaches `CGVirtualDisplay`, so no new
 //! crate is needed for them.
 
 use std::cell::RefCell;
@@ -33,7 +33,10 @@ use objc2_foundation::{MainThreadMarker, NSString};
 use quinn::RecvStream;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::view_input_mac::{Device, Input};
+use crate::platform::{Os, Platform};
+use input::{Device, Input};
+
+mod input;
 
 // Also what keeps AVFoundation linked, so its classes exist to be named.
 #[link(name = "AVFoundation", kind = "framework")]
@@ -102,7 +105,7 @@ impl Screen {
     /// Decode and draw one frame of Annex-B H.264. Nothing shows before the
     /// first keyframe: until then there are no parameter sets to decode with.
     pub fn show(&mut self, frame: &[u8]) -> Result<()> {
-        let unit = crate::h264::parse(frame);
+        let unit = super::h264::parse(frame);
         if let (Some(sps), Some(pps)) = (unit.sps, unit.pps) {
             self.describe(sps, pps)?;
         }
@@ -144,7 +147,7 @@ pub async fn follow(
     let device = Device { peer: peer.name.clone(), links, control: control.clone() };
     if let Err(e) = receive(&net, &peer, device).await {
         tracing::warn!(peer = %peer.name, "view ended: {e:#}");
-        crate::pair::notify(
+        Os::notify(
             &format!("Glide stopped viewing {}", peer.name),
             &format!("{e:#}"),
         );
@@ -170,7 +173,7 @@ async fn receive(net: &crate::link::Net, peer: &crate::Peer, device: Device) -> 
 /// The device's sound, Opus or raw PCM, for as long as it sends any. Sound
 /// that cannot play is no reason to end the view.
 async fn play((mut recv, opus): (RecvStream, bool)) {
-    let mut speaker = match crate::audio_mac::Speaker::open(opus) {
+    let mut speaker = match super::audio::Speaker::open(opus) {
         Ok(speaker) => speaker,
         Err(e) => return tracing::warn!("viewing without sound: {e:#}"),
     };
@@ -206,7 +209,7 @@ fn open_window(mtm: MainThreadMarker, device: Device) -> Result<Layer> {
     let view = window.contentView().context("the window has no view")?;
     let layer: Retained<AnyObject> = unsafe {
         msg_send![
-            crate::display_mac::class(c"AVSampleBufferDisplayLayer")?,
+            super::display::class(c"AVSampleBufferDisplayLayer")?,
             new
         ]
     };

@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
-use crate::{config_dir, Role};
+use crate::platform::{Os, Platform};
+use crate::Role;
 
 #[derive(Parser)]
 #[command(name = "glide", about = "Share one keyboard and mouse across machines")]
@@ -16,13 +17,14 @@ pub(super) struct Cli {
     pub(super) cmd: Option<Cmd>,
 }
 
-/// What a bare `glide` does: the menu bar app on macOS, the daemon elsewhere.
+/// What a bare `glide` does: the menu bar app where there is one, the daemon
+/// elsewhere.
 pub(super) fn default_command() -> Cmd {
-    #[cfg(target_os = "macos")]
+    #[cfg(app)]
     {
         Cmd::App
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(app))]
     {
         Cmd::Run
     }
@@ -74,10 +76,10 @@ pub(super) enum Cmd {
         words: Vec<String>,
     },
     /// Run the daemon with a menu bar item: what the app bundle launches
-    #[cfg(target_os = "macos")]
+    #[cfg(app)]
     App,
     /// Draw the arrange window to a PNG, for looking at the design
-    #[cfg(target_os = "macos")]
+    #[cfg(app)]
     Snapshot {
         out: PathBuf,
         /// Pretend the peer sits on this side
@@ -87,5 +89,5 @@ pub(super) enum Cmd {
 }
 
 pub(super) fn config_path(cli: &Cli) -> PathBuf {
-    cli.config.clone().unwrap_or_else(|| config_dir().join("config.toml"))
+    cli.config.clone().unwrap_or_else(|| Os::config_dir().join("config.toml"))
 }

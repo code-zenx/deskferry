@@ -1,58 +1,32 @@
-#[cfg(target_os = "macos")]
-mod audio_mac;
-#[cfg(all(unix, not(target_os = "macos")))]
-mod capture_wayland;
 mod cli;
 mod clipboard;
-#[cfg(all(unix, not(target_os = "macos")))]
-mod clipboard_wayland;
 mod config;
 mod ctl;
 mod display;
-#[cfg(all(unix, not(target_os = "macos")))]
-mod display_linux;
-#[cfg(windows)]
-mod display_windows;
-#[cfg(target_os = "macos")]
-mod display_mac;
-#[cfg(target_os = "macos")]
-mod h264;
 mod input;
 mod link;
-#[cfg(target_os = "macos")]
-mod arrange;
-#[cfg(target_os = "macos")]
-mod menubar;
 mod pair;
+mod platform;
 mod proto;
 mod screens;
 mod status;
 mod view;
-#[cfg(target_os = "macos")]
-mod view_input_mac;
-#[cfg(all(unix, not(target_os = "macos")))]
-mod view_linux;
-#[cfg(windows)]
-mod view_windows;
-#[cfg(target_os = "macos")]
-mod view_mac;
 
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::path::{Path, PathBuf};
 
-#[cfg(target_os = "macos")]
-use anyhow::Context;
 use anyhow::{bail, Result};
 use clap::Parser;
 
 use cli::{config_path, default_command, Cli, Cmd};
-#[cfg(target_os = "macos")]
+#[cfg(app)]
 pub use config::arrange_peers;
 pub use config::{
     add_peer, extend_target, forget_peer, set_enabled, set_extend, set_peer_addrs, set_peer_side, set_position,
     update_peer, Config, Peer, Role, Side,
 };
-pub(crate) use config::{config_dir, default_listen, load};
+pub(crate) use config::{default_listen, load};
+use platform::{Os, Platform};
 
 /// Everything except the user interface: the link, the input session and the
 /// clipboard watcher, run until something gives out.
@@ -82,7 +56,7 @@ fn daemon(
         let (to_view, view_events) = tokio::sync::mpsc::unbounded_channel();
         let (video_in, videos) = tokio::sync::mpsc::unbounded_channel();
         tokio::spawn(route_media(videos, to_display.clone(), to_view.clone()));
-        #[cfg(target_os = "macos")]
+        #[cfg(video_host)]
         tokio::spawn(display::host(
             config.display.clone(),
             config_path.clone(),
@@ -92,11 +66,11 @@ fn daemon(
             status.clone(),
             display_events,
         ));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(video_client)]
         tokio::spawn(display::show(links.clone(), status.clone(), display_events));
-        #[cfg(target_os = "macos")]
+        #[cfg(video_host)]
         tokio::spawn(view::watch(net.clone(), links.clone(), control_tx.clone(), view_events));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(video_client)]
         tokio::spawn(view::share(links.clone(), view_events));
         tokio::spawn(link::leave_on_stop(net.endpoint.clone()));
         let network = tokio::spawn(link::run(
@@ -155,31 +129,12 @@ fn mark_all(status: &status::Status, config: &Config) {
     status.set(|s| s.extending = extending);
 }
 
-/// Windows scales a DPI-unaware process's view of the screen but hands its
-/// input hook real pixels. On a display at 150% the two disagree, and the
-/// edge the cursor is checked against is not the edge it crosses. Seeing real
-/// pixels everywhere keeps them the same.
-#[cfg(windows)]
-fn see_real_pixels() {
-    use windows::Win32::UI::HiDpi::{
-        SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-    };
-    if let Err(e) = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) } {
-        tracing::debug!("cannot make the process DPI aware: {e}");
-    }
-}
-
-/// The app has no terminal to print to, so it keeps a log where a person can
-/// actually find it. Everything else logs to stderr.
-fn start_logging(to_file: bool) {
+/// Log to `file` when there is one (the Mac app has no terminal), otherwise
+/// to stderr.
+fn start_logging(file: Option<PathBuf>) {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| "glide=info".into());
-    let log = to_file
-        .then(|| std::env::var("HOME").ok())
-        .flatten()
-        .map(|home| Path::new(&home).join("Library/Logs/Glide.log"))
-        .and_then(|path| std::fs::File::create(path).ok());
-    match log {
+    match file.and_then(|path| std::fs::File::create(path).ok()) {
         Some(file) => tracing_subscriber::fmt()
             .with_env_filter(filter)
             .with_ansi(false)
@@ -196,12 +151,12 @@ fn main() -> Result<()> {
     let cli = Cli::parse_from(args);
     let path = config_path(&cli);
     let cmd = cli.cmd.unwrap_or_else(default_command);
-    #[cfg(target_os = "macos")]
-    start_logging(matches!(cmd, Cmd::App));
-    #[cfg(not(target_os = "macos"))]
-    start_logging(false);
-    #[cfg(windows)]
-    see_real_pixels();
+    #[cfg(app)]
+    let log = matches!(cmd, Cmd::App).then(platform::os::app::log_file).flatten();
+    #[cfg(not(app))]
+    let log = None;
+    start_logging(log);
+    Os::prepare();
     // A panic in a background task otherwise goes to stderr, which the app
     // does not have: the task just stops, and nothing says why.
     let default_hook = std::panic::take_hook();
@@ -213,19 +168,19 @@ fn main() -> Result<()> {
     match &cmd {
         Cmd::Init { name, role } => init(path, name, role)?,
         Cmd::Fingerprint => {
-            println!("{}", link::Identity::load_or_create(&config_dir())?.fingerprint());
+            println!("{}", link::Identity::load_or_create(&Os::config_dir())?.fingerprint());
         }
         Cmd::Run => run(path)?,
         Cmd::Ctl { words } => println!("{}", ctl::send(words)?),
         Cmd::Invite => println!("{}", ctl::send(&["invite".to_string()])?),
         Cmd::Join { token, name } => {
-            tokio::runtime::Runtime::new()?.block_on(pair::join(token, name.clone(), &path, &config_dir()))?;
+            tokio::runtime::Runtime::new()?.block_on(pair::join(token, name.clone(), &path, &Os::config_dir()))?;
         }
         Cmd::Status { json, watch, icon } => print_status(json, watch, icon),
-        #[cfg(target_os = "macos")]
-        Cmd::Snapshot { out, side } => snapshot(path, out, side)?,
-        #[cfg(target_os = "macos")]
-        Cmd::App => run_app(path)?,
+        #[cfg(app)]
+        Cmd::Snapshot { out, side } => platform::os::app::snapshot(path, out, side)?,
+        #[cfg(app)]
+        Cmd::App => platform::os::app::run(path)?,
     }
     Ok(())
 }
@@ -235,7 +190,7 @@ fn init(path: PathBuf, name: &str, role: &Role) -> Result<()> {
     if path.exists() {
         bail!("{} already exists", path.display());
     }
-    let identity = link::Identity::load_or_create(&config_dir())?;
+    let identity = link::Identity::load_or_create(&Os::config_dir())?;
     let config =
         Config {
             name: name.to_string(),
@@ -264,7 +219,7 @@ fn run(path: PathBuf) -> Result<()> {
     if config.peers.is_empty() && config.role == Role::Client {
         bail!("no server in {}: pair with one using the `glide join …` command its invite prints", path.display());
     }
-    let identity = link::Identity::load_or_create(&config_dir())?;
+    let identity = link::Identity::load_or_create(&Os::config_dir())?;
     let status = Arc::new(status::Status::default());
     mark_all(&status, &config);
     let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -287,55 +242,4 @@ fn print_status(json: &bool, watch: &bool, icon: &bool) {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-}
-
-/// `glide snapshot`: draw the arrange window to a PNG.
-#[cfg(target_os = "macos")]
-fn snapshot(path: PathBuf, out: &Path, side: &str) -> Result<()> {
-    let config = load(&path)?;
-    anyhow::ensure!(!config.peers.is_empty(), "no peers in the config");
-    let side = match side {
-        "left" => Side::Left,
-        "top" => Side::Top,
-        "bottom" => Side::Bottom,
-        _ => Side::Right,
-    };
-    let mtm = objc2_foundation::MainThreadMarker::new().context("not the main thread")?;
-    // Stand-ins for the peers' screens when the daemon is not running;
-    // `side` moves the first peer, the rest sit where the config says.
-    let peers = config
-        .peers
-        .iter()
-        .filter(|p| p.enabled)
-        .enumerate()
-        .map(|(i, p)| {
-            let theirs = vec![screens::Screen { name: "HDMI-A-1".into(), x: 0, y: 0, w: 1920, h: 1080 }];
-            arrange::PeerView::new(p.name.clone(), theirs, if i == 0 { side } else { p.position }, p.display)
-        })
-        .collect();
-    arrange::snapshot(mtm, screens::local(), peers, out)?;
-    println!("wrote {}", out.display());
-    Ok(())
-}
-
-/// `glide app`: the daemon on a thread of its own, the menu bar on the main
-/// thread.
-#[cfg(target_os = "macos")]
-fn run_app(path: PathBuf) -> Result<()> {
-    let config = load(&path)?;
-    let identity = link::Identity::load_or_create(&config_dir())?;
-    let me = pair::Me { name: config.name.clone(), port: config.listen.port(), fingerprint: identity.fingerprint() };
-    let status = Arc::new(status::Status::default());
-    mark_all(&status, &config);
-    let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel();
-    let background = (config, path.clone(), identity, status.clone(), control_tx.clone());
-    std::thread::spawn(move || {
-        let (config, config_path, identity, status, control_tx) = background;
-        if let Err(e) = daemon(config, config_path, identity, status, control_rx, control_tx) {
-            tracing::error!("daemon stopped: {e}");
-        }
-    });
-    // AppKit owns the main thread from here.
-    menubar::run(status, control_tx, path, me)?;
-    Ok(())
 }

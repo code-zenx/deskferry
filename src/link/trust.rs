@@ -1,7 +1,7 @@
 //! Who this machine is and whom it trusts: its certificate, the pinned
 //! verifier, and the QUIC endpoints built on them.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use rustls::{DigitallySignedStruct, DistinguishedName, SignatureScheme};
 use sha2::{Digest, Sha256};
 
 use super::{Links, ALPN, PAIR_ALPN, VIDEO_ALPN, VIDEO_SEND_WINDOW, VIEW_ALPN};
+use crate::platform::{Os, Platform};
 use crate::{Config, Peer};
 
 pub struct Identity {
@@ -35,7 +36,7 @@ impl Identity {
         let key = generated.key_pair.serialize_der();
         std::fs::create_dir_all(dir)?;
         std::fs::write(&cert_path, &cert)?;
-        write_private(&key_path, &key)?;
+        Os::write_private(&key_path, &key)?;
         Ok(Self {
             cert: CertificateDer::from(cert),
             key: PrivateKeyDer::from(PrivatePkcs8KeyDer::from(key)),
@@ -49,16 +50,6 @@ impl Identity {
     fn clone_parts(&self) -> (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>) {
         (vec![self.cert.clone()], self.key.clone_key())
     }
-}
-
-fn write_private(path: &PathBuf, bytes: &[u8]) -> Result<()> {
-    std::fs::write(path, bytes)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(())
 }
 
 pub(super) fn hex(bytes: &[u8]) -> String {
@@ -177,18 +168,18 @@ pub struct Net {
 impl Net {
     /// A connection of its own for an extended display, to the first address
     /// that answers. Pinned exactly like the input link.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(video_host), allow(dead_code))]
     pub async fn dial_video(&self, peer: &Peer) -> Result<Connection> {
         self.dial_with(&self.video, peer).await
     }
 
     /// The same, for View Screen: the peer sends on it, the Mac only reads.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(video_host), allow(dead_code))]
     pub async fn dial_view(&self, peer: &Peer) -> Result<Connection> {
         self.dial_with(&self.view, peer).await
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(video_host), allow(dead_code))]
     async fn dial_with(&self, config: &quinn::ClientConfig, peer: &Peer) -> Result<Connection> {
         let mut last = anyhow!("peer {} has no addresses", peer.name);
         for addr in &peer.addrs {

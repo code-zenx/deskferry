@@ -1,0 +1,54 @@
+//! The control channel on Windows: a named pipe. By default only its creator
+//! (and administrators) may write to it, and it refuses remote clients.
+
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+use futures::Stream;
+use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+use tracing::info;
+
+/// Pipe names are machine-wide, so each user gets their own.
+pub fn path() -> PathBuf {
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    PathBuf::from(format!(r"\\.\pipe\glide-{user}"))
+}
+
+/// A named pipe has one instance per client: the next one is made the moment
+/// one connects, so there is always one waiting.
+pub fn listen(path: PathBuf) -> anyhow::Result<impl Stream<Item = io::Result<NamedPipeServer>> + Send> {
+    let name: OsString = path.clone().into_os_string();
+    // `first_pipe_instance` fails if anything else already owns the name, so
+    // another program cannot sit on it and collect commands or invites.
+    let first = ServerOptions::new()
+        .first_pipe_instance(true)
+        .reject_remote_clients(true)
+        .create(&name)
+        .with_context(|| format!("cannot listen on {} (is glide already running?)", path.display()))?;
+    info!(path = %path.display(), "control pipe ready");
+    Ok(futures::stream::try_unfold(first, move |waiting| {
+        let name = name.clone();
+        async move {
+            waiting.connect().await?;
+            let next = ServerOptions::new().reject_remote_clients(true).create(&name)?;
+            Ok(Some((waiting, next)))
+        }
+    }))
+}
+
+pub fn connect(path: &Path) -> io::Result<std::fs::File> {
+    std::fs::OpenOptions::new().read(true).write(true).open(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_user_has_a_pipe_of_their_own() {
+        let user = std::env::var("USERNAME").unwrap_or_default();
+        assert_eq!(path(), PathBuf::from(format!(r"\\.\pipe\glide-{user}")));
+    }
+}

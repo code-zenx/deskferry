@@ -15,15 +15,15 @@ use crate::{display, view, Peer, Side};
 pub enum Control {
     /// Move a peer's screen to another edge, optionally of one display only.
     // Only the macOS Arrange window and menu bar build these two.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(app), allow(dead_code))]
     SetPosition(String, Side, Option<usize>),
     /// Try the input backends again, after permission was granted.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(app), allow(dead_code))]
     RetryBackends,
     /// Show the extended display on this device, or on none.
     Extend(Option<String>),
     /// Show this device's screen in a window here, or stop. Input reaches it
-    /// through that window only while the user is in it (`view_input_mac.rs`).
+    /// through that window only while the user is in it (`platform/macos/view/input.rs`).
     View(Option<String>),
     /// Switch one peer off (or back on). Off: the link is closed and the
     /// peer told why; nothing crosses until it is switched on again.

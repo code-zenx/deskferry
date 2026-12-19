@@ -10,6 +10,7 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 
+use crate::platform::{DisplayPlayer, DisplayScreen};
 use crate::proto::ScreenMode;
 
 /// The hardware decoder, from `gst-plugin-va`. Without it the display is off:
@@ -18,15 +19,17 @@ const DECODER: &str = "vah265dec";
 
 /// The monitor the display will show on, and where to go back to after.
 pub struct Screen {
-    pub mode: ScreenMode,
-    pub output: String,
+    mode: ScreenMode,
+    output: String,
     workspace: u8,
     previous: Option<i64>,
 }
 
-impl Screen {
+impl DisplayScreen for Screen {
+    type Player = Player;
+
     /// Check this machine can show the display, and on which monitor.
-    pub fn prepare(workspace: u8) -> Result<Self> {
+    fn prepare(workspace: u8) -> Result<Self> {
         gst::init()?;
         if gst::ElementFactory::find(DECODER).is_none() {
             bail!("install gst-plugin-va");
@@ -41,13 +44,21 @@ impl Screen {
         })
     }
 
+    fn mode(&self) -> ScreenMode {
+        self.mode
+    }
+
+    fn play(&self) -> Result<Player> {
+        Player::start(&self.output)
+    }
+
     /// Go to the display's workspace, so the sink opens there.
-    pub fn enter(&self) {
+    fn enter(&self) {
         dispatch(&self.workspace.to_string());
     }
 
     /// Back to wherever this machine was before the display took over.
-    pub fn restore(self) {
+    fn restore(self) {
         if let Some(previous) = self.previous.filter(|&p| p != self.workspace as i64) {
             dispatch(&previous.to_string());
         }
@@ -102,7 +113,7 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn start(output: &str) -> Result<Self> {
+    fn start(output: &str) -> Result<Self> {
         gst::init()?;
         let fullscreen_on = if output.is_empty() { String::new() } else { format!("fullscreen-output={output}") };
         let description = format!(
@@ -123,8 +134,10 @@ impl Player {
         pipeline.set_state(gst::State::Playing)?;
         Ok(Self { pipeline, src })
     }
+}
 
-    pub fn push(&self, frame: Vec<u8>) {
+impl DisplayPlayer for Player {
+    fn push(&self, frame: Vec<u8>) {
         if let Err(e) = self.src.push_buffer(gst::Buffer::from_mut_slice(frame)) {
             tracing::debug!("decoder refused a frame: {e}");
         }

@@ -23,7 +23,8 @@ use objc2_foundation::{ns_string, MainThreadMarker, NSBundle, NSObject, NSSize, 
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::input::Control;
-use crate::pair::{notify, Me};
+use crate::pair::Me;
+use crate::platform::{Os, Platform};
 use crate::status::Status;
 
 mod devices;
@@ -72,12 +73,12 @@ define_class!(
                 .into_iter()
                 .map(|(name, side, display)| {
                     let screens = ivars.status.screens_of(&name);
-                    crate::arrange::PeerView::new(name, screens, side, display)
+                    super::arrange::PeerView::new(name, screens, side, display)
                 })
                 .collect();
-            let window = crate::arrange::window(
+            let window = super::arrange::window(
                 mtm,
-                crate::screens::local(),
+                Os::screens(),
                 peers,
                 ivars.control.clone(),
                 ivars.config_path.clone(),
@@ -103,9 +104,9 @@ define_class!(
                     let board = NSPasteboard::generalPasteboard();
                     board.clearContents();
                     board.setString_forType(&NSString::from_str(&command), unsafe { NSPasteboardTypeString });
-                    notify("Invite copied", "Paste it into a terminal on the new machine. Valid for 10 minutes.");
+                    Os::notify("Invite copied", "Paste it into a terminal on the new machine. Valid for 10 minutes.");
                 }
-                Err(e) => notify("Glide could not make an invite", &e.to_string()),
+                Err(e) => Os::notify("Glide could not make an invite", &e.to_string()),
             }
         }
 

@@ -1,6 +1,6 @@
 //! The sending end of View Screen on Windows: the primary monitor as H.264
 //! and the sound as Opus (raw PCM without `opusenc`), for the Mac to show
-//! fullscreen. The same streams the Linux end sends (`view_linux.rs`).
+//! fullscreen. The same streams the Linux end sends (`linux/view.rs`).
 //!
 //! - **Picture**: Desktop Duplication (`d3d11screencapturesrc`), converted to
 //!   NV12 on the GPU and encoded there: NVENC, Quick Sync or AMF where the
@@ -17,7 +17,8 @@ use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 
 use crate::display::{Frame, Slot};
-use crate::display_windows::{gstreamer, primary_mode, watch};
+use crate::platform::{ShareScreen, ShareSound};
+use super::display::{gstreamer, primary_mode, watch};
 use crate::proto::ScreenMode;
 
 const CAPTURE: &str = "d3d11screencapturesrc";
@@ -72,12 +73,14 @@ pub fn can_capture() -> bool {
 
 /// The screen to send: always the primary monitor.
 pub struct Screen {
-    pub mode: ScreenMode,
+    mode: ScreenMode,
 }
 
-impl Screen {
+impl ShareScreen for Screen {
+    type Encoder = Encoder;
+
     /// Check everything needed is installed and read the monitor's mode.
-    pub fn prepare() -> Result<Self> {
+    fn prepare() -> Result<Self> {
         if !gstreamer() {
             bail!("install GStreamer from gstreamer.freedesktop.org");
         }
@@ -85,6 +88,14 @@ impl Screen {
         require("h264parse")?;
         encoder()?;
         Ok(Self { mode: primary_mode()? })
+    }
+
+    fn mode(&self) -> ScreenMode {
+        self.mode
+    }
+
+    fn encode(&self, slot: Arc<Slot>) -> Result<Encoder> {
+        Encoder::start(self, slot)
     }
 }
 
@@ -115,7 +126,7 @@ pub struct Encoder {
 }
 
 impl Encoder {
-    pub fn start(screen: &Screen, slot: Arc<Slot>) -> Result<Self> {
+    fn start(screen: &Screen, slot: Arc<Slot>) -> Result<Self> {
         let pipeline = launch(&format!(
             "{CAPTURE} show-cursor=true ! video/x-raw(memory:D3D11Memory),framerate={}/1 ! {} ! {TAIL}",
             screen.mode.hz,
@@ -164,14 +175,18 @@ fn frames_into(slot: Arc<Slot>, enc: gst::Element) -> gst_app::AppSinkCallbacks 
 pub struct Sound {
     pipeline: gst::Pipeline,
     /// Whether `chunks` gets Opus packets rather than PCM.
-    pub opus: bool,
+    opus: bool,
 }
 
-impl Sound {
+impl ShareSound for Sound {
+    fn is_opus(&self) -> bool {
+        self.opus
+    }
+
     /// `chunks` gets one 10 ms Opus packet at a time, or about 10 ms of PCM
     /// without `opusenc`; when it is full, the chunk is dropped rather than
     /// waited for.
-    pub fn start(chunks: tokio::sync::mpsc::Sender<Vec<u8>>) -> Result<Self> {
+    fn start(chunks: tokio::sync::mpsc::Sender<Vec<u8>>) -> Result<Self> {
         if !gstreamer() {
             bail!("GStreamer is not installed");
         }

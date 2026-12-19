@@ -7,22 +7,9 @@ use tracing::{debug, info, warn};
 
 use super::handover::Cleanup;
 use super::{live, release, Session};
+use crate::platform::{Os, Platform};
 use crate::proto::Msg;
 use crate::{display, view, Side};
-
-/// Whether this machine can show a server's extended display: the receiving
-/// end drives Hyprland, so an X11 desktop cannot. Windows can when GStreamer
-/// and a hardware HEVC decoder are installed.
-fn can_extend_here() -> bool {
-    #[cfg(windows)]
-    {
-        crate::display_windows::can_show()
-    }
-    #[cfg(not(windows))]
-    {
-        cfg!(not(target_os = "macos")) && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
-    }
-}
 
 impl Session {
     pub(super) async fn on_link(&mut self, peer: String, up: bool) -> Result<()> {
@@ -31,7 +18,7 @@ impl Session {
         let Some(i) = live(&self.names, &self.gone, &peer) else { return Ok(()) };
         self.linked[i] = up;
         if up && !self.server {
-            self.links.send(&peer, Msg::Caps { extend: can_extend_here(), view: view::can_share() });
+            self.links.send(&peer, Msg::Caps { extend: Os::can_extend(), view: Os::can_share() });
         }
         // A client that was offline when it was moved in the Arrange window
         // still has the old side; say it again on every link.
@@ -130,9 +117,7 @@ impl Session {
             warn!(%peer, "input arrived but this machine cannot type");
             return;
         };
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let event = stamp_now(event);
-        if let Err(e) = emulation.consume(event, handle).await {
+        if let Err(e) = emulation.consume(Os::stamp(event), handle).await {
             warn!(%peer, "cannot emulate: {e}");
         }
     }
@@ -172,45 +157,10 @@ impl Session {
     }
 }
 
-/// Stamp an arriving event with this machine's clock before it is typed.
-///
-/// The Mac capture sends every event with `time: 0`, and the wlroots backend
-/// hands that straight to the compositor. Chromium ignores a dialog click that
-/// looks older than the dialog (its guard against accidental clicks), so Edge's
-/// "Add extension" button never worked through glide. Wayland times are
-/// `CLOCK_MONOTONIC` in milliseconds, wrapping at `u32`.
-#[cfg(all(unix, not(target_os = "macos")))]
-fn stamp_now(mut event: Event) -> Event {
-    use input_event::{KeyboardEvent, PointerEvent};
-    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    // SAFETY: `ts` is a valid, writable timespec.
-    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
-    let now = (ts.tv_sec as u64 * 1000 + ts.tv_nsec as u64 / 1_000_000) as u32;
-    match &mut event {
-        Event::Pointer(
-            PointerEvent::Motion { time, .. }
-            | PointerEvent::Button { time, .. }
-            | PointerEvent::Axis { time, .. },
-        )
-        | Event::Keyboard(KeyboardEvent::Key { time, .. }) => *time = now,
-        _ => {}
-    }
-    event
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::input::tests::devices;
-
-    #[cfg(all(unix, not(target_os = "macos")))]
-    #[test]
-    fn arriving_events_get_a_real_time() {
-        use input_event::PointerEvent;
-        let click = Event::Pointer(PointerEvent::Button { time: 0, button: 0x110, state: 1 });
-        let Event::Pointer(PointerEvent::Button { time, .. }) = stamp_now(click) else { unreachable!() };
-        assert_ne!(time, 0);
-    }
 
     /// A client that pauses itself takes its edge off the server until it
     /// resumes, or its link drops and comes back.

@@ -15,6 +15,7 @@ use objc2_core_foundation::CGSize;
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
 
 use super::{class, Place};
+use crate::platform::{Os, Platform};
 use crate::proto::ScreenMode;
 use crate::screens::Screen;
 use crate::Side;
@@ -97,7 +98,7 @@ pub(super) fn virtual_display(screen: ScreenMode, hidpi: bool, queue: &DispatchQ
 /// Put the virtual display where the Arrange window has the peer, so the
 /// cursor leaves through the same edge in Extend as in Control.
 pub(super) fn arrange(id: u32, screen: ScreenMode, place: Place) -> Result<()> {
-    let screens = crate::screens::local();
+    let screens = Os::screens();
     let target = place
         .display
         .and_then(|n| screens.get(n.checked_sub(1)?).cloned())
@@ -244,7 +245,7 @@ mod tests {
             fn CGDisplayIsActive(display: u32) -> bool;
             fn CGDisplayBounds(display: u32) -> objc2_core_foundation::CGRect;
         }
-        let before = crate::screens::local();
+        let before = Os::screens();
         let queue = DispatchQueue::new("dev.glide.test", DispatchQueueAttr::SERIAL);
         let (display, id) = virtual_display(ScreenMode { w: 1920, h: 1080, hz: 60 }, true, &queue).unwrap();
         std::thread::sleep(Duration::from_secs(1));
@@ -255,7 +256,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(500));
         let points = unsafe { CGDisplayBounds(id) }.size;
         assert_eq!((points.width, points.height), (1920.0, 1080.0), "HiDPI still looks like the monitor's size");
-        assert_eq!(crate::screens::local(), before, "glide's own display must not count as a real one");
+        assert_eq!(Os::screens(), before, "glide's own display must not count as a real one");
         drop(display);
         let dropped = std::time::Instant::now();
         let listed = || {

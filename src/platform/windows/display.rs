@@ -17,6 +17,7 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 
+use crate::platform::{DisplayPlayer, DisplayScreen};
 use crate::proto::ScreenMode;
 
 /// Hardware HEVC decoding into Direct3D 11 textures. Without it the display is
@@ -81,7 +82,7 @@ pub fn can_show() -> bool {
 }
 
 /// The primary monitor's size and refresh rate, in real pixels (the process
-/// is DPI aware, see `main`).
+/// is DPI aware, see `Windows::prepare`).
 pub fn primary_mode() -> Result<ScreenMode> {
     use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
 
@@ -100,31 +101,39 @@ pub fn primary_mode() -> Result<ScreenMode> {
 }
 
 /// The monitor the display will show on.
+/// Always the primary monitor.
 pub struct Screen {
-    pub mode: ScreenMode,
-    /// Kept for the shared client code; the window always opens on the
-    /// primary monitor.
-    pub output: String,
+    mode: ScreenMode,
 }
 
-impl Screen {
+impl DisplayScreen for Screen {
+    type Player = Player;
+
     /// Check this machine can show the display. The workspace is Hyprland's
     /// idea and means nothing here.
-    pub fn prepare(_workspace: u8) -> Result<Self> {
+    fn prepare(_workspace: u8) -> Result<Self> {
         if !gstreamer() {
             bail!("install GStreamer from gstreamer.freedesktop.org");
         }
         if gst::ElementFactory::find(DECODER).is_none() {
             bail!("this GPU has no hardware HEVC decoder ({DECODER})");
         }
-        Ok(Self { mode: primary_mode()?, output: String::new() })
+        Ok(Self { mode: primary_mode()? })
+    }
+
+    fn mode(&self) -> ScreenMode {
+        self.mode
+    }
+
+    fn play(&self) -> Result<Player> {
+        Player::start()
     }
 
     /// Nothing to switch to: the window takes the screen when it opens.
-    pub fn enter(&self) {}
+    fn enter(&self) {}
 
     /// Nothing to go back to: closing the window gives the screen back.
-    pub fn restore(self) {}
+    fn restore(self) {}
 }
 
 /// Decodes and shows frames as fast as they come: a live source, no queues,
@@ -136,7 +145,7 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn start(_output: &str) -> Result<Self> {
+    fn start() -> Result<Self> {
         let description = format!(
             "appsrc name=src is-live=true format=time do-timestamp=true \
                caps=video/x-h265,stream-format=byte-stream,alignment=au \
@@ -155,8 +164,10 @@ impl Player {
         bring_forward();
         Ok(Self { pipeline, src })
     }
+}
 
-    pub fn push(&self, frame: Vec<u8>) {
+impl DisplayPlayer for Player {
+    fn push(&self, frame: Vec<u8>) {
         if let Err(e) = self.src.push_buffer(gst::Buffer::from_mut_slice(frame)) {
             tracing::debug!("decoder refused a frame: {e}");
         }

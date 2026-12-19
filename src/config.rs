@@ -3,7 +3,7 @@
 //! back to it.
 
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result};
 use clap::ValueEnum;
@@ -106,21 +106,6 @@ pub(crate) fn default_listen() -> SocketAddr {
     "0.0.0.0:4242".parse().unwrap()
 }
 
-pub(crate) fn config_dir() -> PathBuf {
-    // Windows keeps per-user settings under %APPDATA%; there is no $HOME to
-    // speak of.
-    #[cfg(windows)]
-    {
-        let appdata = std::env::var("APPDATA").expect("APPDATA is not set");
-        Path::new(&appdata).join("glide")
-    }
-    #[cfg(not(windows))]
-    {
-        let home = std::env::var("HOME").expect("HOME is not set");
-        Path::new(&home).join(".config/glide")
-    }
-}
-
 /// Move a peer's screen to another edge and remember it. The menu bar calls
 /// this, so the arrangement survives a restart.
 pub fn set_position(path: &Path, peer_name: &str, side: Side, display: Option<usize>) -> Result<()> {
@@ -138,7 +123,7 @@ pub fn set_position(path: &Path, peer_name: &str, side: Side, display: Option<us
 
 /// Every device that is switched on, with its place, for the arrange window.
 /// An Off device has no edge, so it has nothing to arrange.
-#[cfg(target_os = "macos")]
+#[cfg(app)]
 pub fn arrange_peers(path: &Path) -> Result<Vec<(String, Side, Option<usize>)>> {
     Ok(load(path)?.peers.into_iter().filter(|p| p.enabled).map(|p| (p.name, p.position, p.display)).collect())
 }

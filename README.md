@@ -209,6 +209,22 @@ On the Mac, the menu bar icon shows the same thing. For a waybar module, see
    cargo clippy --all-targets
    ```
 
+   Where the code lives:
+
+   - `src/` outside `platform/`: the same on every system: the protocol,
+     the link, the input session, the clipboard watcher, and the rules of the
+     extended display and View Screen.
+   - `src/platform/mod.rs`: the `Platform` trait, everything the rest asks of
+     the operating system. `src/platform/video.rs`: the `VideoClient` traits,
+     what Linux and Windows provide to show an extended display and share
+     their screen.
+   - `src/platform/{macos,linux,windows}/`: one implementation per system.
+     `unix.rs` holds what macOS and Linux share.
+
+   A build only compiles its own system's folder. Code that only some
+   systems run is marked by role, not by system: `app` (the menu bar app),
+   `video_host` and `video_client`, set in `build.rs`.
+
 4. Commit with a short, simple message, for example `Fix cursor stuck at screen edge`.
 5. Push and open a pull request. Say what you changed and why.
 

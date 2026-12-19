@@ -27,6 +27,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use tracing::{debug, info, warn};
 
+use crate::platform::{Os, Platform};
 use crate::proto::Msg;
 use crate::status::Status;
 use crate::{Config, Peer};
@@ -42,11 +43,11 @@ pub use trust::{endpoint, pair_endpoint, Identity, Net};
 pub(crate) use trust::peer_fingerprint;
 #[cfg(test)]
 pub(crate) use trust::loopback;
-// Outside the link, only the Mac viewer reads frames and only the Linux
-// sender writes them; tests do both.
-#[cfg(any(test, target_os = "macos"))]
+// Outside the link, only the View Screen window reads frames and only the
+// device it views writes them; tests do both.
+#[cfg(any(test, video_host))]
 pub(crate) use wire::read_frame;
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(any(test, video_client))]
 pub(crate) use wire::write_frame;
 use trust::{hex, parse_fingerprint};
 use wire::{bulk, datagrams, frames, ping_loop, write_loop};
@@ -167,23 +168,9 @@ pub async fn run(
 /// endpoint ends `run`'s accept loop, so `run` returns once the goodbyes are
 /// out, and the daemon with it.
 pub async fn leave_on_stop(endpoint: Endpoint) {
-    stopped().await;
+    Os::stopped().await;
     info!("stopping: closing every link");
     endpoint.close(0u32.into(), b"stopping");
-}
-
-/// The Mac app keeps SIGTERM's default: caught, it would leave the menu bar
-/// running with no daemon behind it.
-async fn stopped() {
-    #[cfg(all(unix, not(target_os = "macos")))]
-    if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            _ = term.recv() => {}
-        }
-        return;
-    }
-    let _ = tokio::signal::ctrl_c().await;
 }
 
 fn alpn(conn: &Connection) -> Option<Vec<u8>> {
@@ -355,7 +342,7 @@ async fn serve(
     status.set_peer(peer, |p| p.mode = "local".into());
     // Tell the peer what this machine has attached, so its arrange window can
     // draw real screens instead of a placeholder.
-    let _ = tx.send(Msg::Screens(crate::screens::local()));
+    let _ = tx.send(Msg::Screens(Os::screens()));
 
     // Each reader runs its own loop, so a half-read frame is never abandoned
     // part way: `RecvStream::read_exact` is not cancel-safe, and dropping it
