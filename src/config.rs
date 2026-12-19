@@ -20,6 +20,10 @@ pub struct Config {
     /// Address to listen on
     #[serde(default = "default_listen")]
     pub listen: SocketAddr,
+    /// Certificates of devices this server forgot. One that was away then is
+    /// told when it next connects, so it unpairs too. Pairing again clears it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forgotten: Vec<String>,
     /// The extended display. Only a server's is read: the client is told.
     #[serde(default)]
     pub display: display::Settings,
@@ -164,6 +168,7 @@ pub fn set_extend(path: &Path, target: Option<&str>) -> Result<()> {
 /// address and left where it was.
 pub fn add_peer(path: &Path, name: &str, fingerprint: &str, addr: SocketAddr, screens: &[screens::Screen]) -> Result<Peer> {
     let mut config = load(path)?;
+    config.forgotten.retain(|f| f != fingerprint);
     let peer = match config.peers.iter_mut().find(|p| p.name == name) {
         Some(peer) => {
             peer.fingerprint = fingerprint.to_string();
@@ -224,9 +229,13 @@ fn outer(screens: &[screens::Screen], i: usize, side: Side) -> bool {
     })
 }
 
-/// Drop a device from the config: its certificate is no longer trusted.
+/// Drop a device from the config: its certificate is no longer trusted. A
+/// server remembers it as forgotten.
 pub fn forget_peer(path: &Path, peer_name: &str) -> Result<()> {
     let mut config = load(path)?;
+    if config.role == Role::Server {
+        config.forgotten.extend(config.peers.iter().filter(|p| p.name == peer_name).map(|p| p.fingerprint.clone()));
+    }
     config.peers.retain(|p| p.name != peer_name);
     if config.display.extend.as_deref() == Some(peer_name) {
         config.display.extend = None;
@@ -386,8 +395,11 @@ mod tests {
         set_extend(&path, Some("nullbyte")).unwrap();
         forget_peer(&path, "nullbyte").unwrap();
         let config = load(&path).unwrap();
+        add_peer(&path, "nullbyte", "bb", "192.168.0.7:4242".parse().unwrap(), &screens).unwrap();
+        assert!(load(&path).unwrap().forgotten.is_empty(), "paired again");
         let _ = std::fs::remove_file(&path);
         assert_eq!(config.peers.len(), 1);
         assert_eq!(extend_target(&config).map(|p| p.name), None, "forgetting the extended device stops extending");
+        assert_eq!(config.forgotten, ["bb"], "remembered, so it can be told when it next connects");
     }
 }

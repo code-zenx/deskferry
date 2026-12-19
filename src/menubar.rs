@@ -161,7 +161,10 @@ define_class!(
             let alert = NSAlert::new(mtm);
             alert.setAlertStyle(NSAlertStyle::Warning);
             alert.setMessageText(&NSString::from_str(&format!("Forget {name}?")));
-            alert.setInformativeText(ns_string!("It will need a new invite to connect again."));
+            alert.setInformativeText(&NSString::from_str(&format!(
+                "This also removes the pairing on {name}. If it is offline, that happens the next time it connects. \
+                 It will need a new invite to connect again."
+            )));
             alert.addButtonWithTitle(ns_string!("Forget"));
             alert.addButtonWithTitle(ns_string!("Cancel"));
             if alert.runModal() == NSAlertFirstButtonReturn {

@@ -34,6 +34,7 @@ async fn a_switched_off_device_is_refused_and_told_why() -> Result<()> {
         name: "me".into(),
         role,
         listen: "127.0.0.1:0".parse().unwrap(),
+        forgotten: vec![],
         display: Default::default(),
         peers: vec![Peer { name: "peer".into(), addrs: vec![], fingerprint: peer.fingerprint(), position: Side::Right, display: None, enabled, control: false }],
     };
@@ -44,6 +45,7 @@ async fn a_switched_off_device_is_refused_and_told_why() -> Result<()> {
     let server = endpoint(&server_cfg, &id_server, server_links.clone())?.endpoint;
     let client = endpoint(&client_cfg, &id_client, client_links.clone())?.endpoint;
     let status = Status::at(dir.join("status"));
+    status.add_peer("peer", "offline");
     let (to_session, _inbox) = unbounded_channel();
     let (linked, _states) = unbounded_channel();
 
@@ -54,10 +56,146 @@ async fn a_switched_off_device_is_refused_and_told_why() -> Result<()> {
     serve(accepted, "peer", false, &server_links, &status, &to_session, &linked).await?;
     assert!(!server_links.connected("peer"), "the server never registers it");
     let _ = serve(dialed.clone(), "peer", true, &client_links, &status, &to_session, &linked).await;
-    check_told_off(&dialed, "peer", &client_links, &status);
+    heed_goodbye(&dialed, "peer", &client_links, &status, &unbounded_channel().0);
     assert!(client_links.is_off("peer"), "the client knows it was switched off");
     assert_eq!(status.snapshot().peers[0].mode, "off");
     let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Forgetting a linked device closes its link, and that link's teardown runs
+/// after the device has left the status. It must not put the row back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forgotten_device_stays_out_of_the_menu() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("glide-forget-{}", std::process::id()));
+    let (listener, dialer, peer) = loopback(&dir)?;
+    let links = Links::new(vec![peer.clone()], true);
+    let status = Status::at(dir.join("status"));
+    status.add_peer("peer", "offline");
+    let (to_session, _inbox) = unbounded_channel();
+    let (linked, mut link_state) = unbounded_channel();
+    let (accepted, dialed) = tokio::join!(
+        async { listener.endpoint.accept().await.unwrap().await.unwrap() },
+        async { dialer.endpoint.connect(peer.addrs[0], "glide").unwrap().await.unwrap() },
+    );
+    let (mut hello, _replies) = dialed.open_bi().await?;
+    hello.write_all(&0u32.to_be_bytes()).await?;
+
+    let forget = async {
+        assert_eq!(link_state.recv().await, Some(("peer".to_string(), true)));
+        links.forget("peer");
+        status.remove_peer("peer");
+    };
+    let (_, ended) = tokio::join!(forget, serve(accepted, "peer", false, &links, &status, &to_session, &linked));
+    assert!(ended.is_err(), "the link ended");
+    assert!(status.snapshot().peers.is_empty(), "the teardown put it back: {:?}", status.snapshot().peers);
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Both daemons' links running for real on loopback, the client dialing.
+struct Pair {
+    dir: PathBuf,
+    server: Arc<Links>,
+    client: Arc<Links>,
+    client_fingerprint: String,
+    /// What the client's link asks of its session.
+    asked: tokio::sync::mpsc::UnboundedReceiver<crate::input::Control>,
+}
+
+impl Pair {
+    fn start(name: &str, paired: bool) -> Result<Self> {
+        use crate::{Role, Side};
+        let dir = std::env::temp_dir().join(format!("glide-{name}-{}", std::process::id()));
+        let (id_server, id_client) = (Identity::load_or_create(&dir.join("s"))?, Identity::load_or_create(&dir.join("c"))?);
+        let peer = |name: &str, id: &Identity, addrs| Peer {
+            name: name.into(), addrs, fingerprint: id.fingerprint(), position: Side::Right, display: None, enabled: true, control: false,
+        };
+        let config = |role, peers| Config {
+            name: "me".into(), role, listen: "127.0.0.1:0".parse().unwrap(), forgotten: vec![], display: Default::default(), peers,
+        };
+        let known = if paired { vec![peer("box", &id_client, vec![])] } else { vec![] };
+        let forgotten = if paired { vec![] } else { vec![id_client.fingerprint()] };
+        let server_cfg = config(Role::Server, known);
+        let server = Arc::new(Links::new(server_cfg.peers.clone(), true).with_forgotten(&forgotten));
+        let server_net = endpoint(&server_cfg, &id_server, server.clone())?;
+        let client_cfg = config(Role::Client, vec![peer("mac", &id_server, vec![server_net.endpoint.local_addr()?])]);
+        let client = Arc::new(Links::new(client_cfg.peers.clone(), false));
+        let client_net = endpoint(&client_cfg, &id_client, client.clone())?;
+        let (client_control, asked) = unbounded_channel();
+        for (cfg, net, links, control) in
+            [(server_cfg, server_net, server.clone(), unbounded_channel().0), (client_cfg, client_net, client.clone(), client_control)]
+        {
+            let status = Arc::new(Status::at(dir.join(format!("status-{}", links.server))));
+            tokio::spawn(run(cfg, dir.join("no-config"), net, links, status, unbounded_channel().0, unbounded_channel().0, unbounded_channel().0, control));
+        }
+        Ok(Self { dir, server, client, client_fingerprint: id_client.fingerprint(), asked })
+    }
+
+    async fn linked(&self) {
+        let up = async {
+            while !(self.server.connected("box") && self.client.connected("mac")) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), up).await.expect("never linked");
+    }
+
+    /// The server the client was told to forget, if any, within `wait`.
+    async fn told_to_forget(&mut self, wait: Duration) -> Option<String> {
+        match tokio::time::timeout(wait, self.asked.recv()).await {
+            Ok(Some(crate::input::Control::Forget(name))) => Some(name),
+            _ => None,
+        }
+    }
+}
+
+impl Drop for Pair {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forgetting_a_linked_device_unpairs_it_there_too() -> Result<()> {
+    let mut pair = Pair::start("forget-linked", true)?;
+    pair.linked().await;
+    pair.server.forget("box");
+    assert_eq!(pair.told_to_forget(Duration::from_secs(5)).await.as_deref(), Some("mac"));
+    Ok(())
+}
+
+/// Forgotten while it was switched off or away: it hears on its next dial.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_forgotten_while_away_is_told_when_it_returns() -> Result<()> {
+    let mut pair = Pair::start("forget-away", false)?;
+    assert_eq!(pair.told_to_forget(Duration::from_secs(5)).await.as_deref(), Some("mac"));
+    Ok(())
+}
+
+/// `glide join` under a new certificate closes the old link. A daemon still
+/// running on the old one must not then delete the pairing just written.
+#[tokio::test(flavor = "multi_thread")]
+async fn re_pairing_under_a_new_certificate_is_not_forgetting() -> Result<()> {
+    let mut pair = Pair::start("rekey", true)?;
+    pair.linked().await;
+    let mut rekeyed = pair.server.peer("box").unwrap();
+    rekeyed.fingerprint = "ab".repeat(32);
+    pair.server.upsert(rekeyed);
+    assert_eq!(pair.told_to_forget(Duration::from_secs(3)).await, None);
+    assert!(!pair.client.connected("mac"), "the old link did close");
+    Ok(())
+}
+
+/// Paired again, a device is no longer one to turn away.
+#[tokio::test(flavor = "multi_thread")]
+async fn pairing_again_lifts_the_forgetting() -> Result<()> {
+    let pair = Pair::start("forget-repair", true)?;
+    let peer = pair.server.peer("box").unwrap();
+    pair.server.forget("box");
+    assert!(pair.server.was_forgotten(&pair.client_fingerprint));
+    pair.server.upsert(peer);
+    assert!(!pair.server.was_forgotten(&pair.client_fingerprint));
     Ok(())
 }
 
@@ -84,6 +222,7 @@ async fn a_big_clipboard_item_neither_corrupts_nor_delays_input() -> Result<()> 
         name: name.to_string(),
         role: Role::Server,
         listen: "127.0.0.1:0".parse().unwrap(),
+        forgotten: vec![],
         display: Default::default(),
         peers: vec![Peer {
             name: "peer".into(),

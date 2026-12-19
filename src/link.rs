@@ -62,9 +62,10 @@ const PAIR_ALPN: &[u8] = b"glide-pair/0";
 /// Close code for "this server switched you off". The client stops dialing
 /// and shows it; the server dials again when switched back on.
 pub const OFF: u32 = 1;
-/// Close code for "this server forgot you".
+/// Close code for "this server forgot you". The client forgets the server too.
 pub const FORGOTTEN: u32 = 2;
-/// Close code for "both of us dialed; the link the server dialed is kept".
+/// Close code for "both of us dialed; the link the server dialed is kept", and
+/// for "paired again under a new certificate".
 const REPLACED: u32 = 3;
 /// How often a client the server switched off checks whether it is back on,
 /// in case the server cannot reach it (new DHCP lease, inbound port blocked).
@@ -103,7 +104,7 @@ pub async fn run(
 
     // Both machines dial each other; whichever connection lands first is the
     // one that gets used. One end being firewalled costs nothing this way.
-    tokio::spawn(dial_loop(endpoint.clone(), links.clone(), status.clone(), to_session.clone(), link_state.clone()));
+    tokio::spawn(dial_loop(endpoint.clone(), links.clone(), status.clone(), to_session.clone(), link_state.clone(), control.clone()));
 
     let server = config.role == crate::Role::Server;
     while let Some(incoming) = endpoint.accept().await {
@@ -125,8 +126,13 @@ pub async fn run(
             }
             // The pinned certificate already proved who this is; the name just
             // tells us which screen edge the events belong to. A certificate
-            // let through only because an invite is open stops here.
+            // let through only because an invite is open stops here, and so
+            // does a forgotten device, which is told.
             let Some(name) = identify(&conn, &links.peers()) else {
+                if peer_fingerprint(&conn).is_some_and(|seen| links.was_forgotten(&seen)) {
+                    conn.close(FORGOTTEN.into(), b"forgotten");
+                    return info!(addr = %conn.remote_address(), "told a forgotten device so");
+                }
                 return warn!(addr = %conn.remote_address(), "connected peer is not in the config");
             };
             // Both kinds of media connection go the same way; `is_view`
@@ -148,7 +154,7 @@ pub async fn run(
             if let Err(e) = serve(conn.clone(), &name, false, &links, &status, &to_session, &link_state).await {
                 warn!(peer = %name, "link closed: {e}");
             }
-            check_told_off(&conn, &name, &links, &status);
+            heed_goodbye(&conn, &name, &links, &status, &control);
         });
     }
     endpoint.wait_idle().await;
@@ -204,19 +210,23 @@ fn identify(conn: &Connection, peers: &[Peer]) -> Option<String> {
         .map(|p| p.name.clone())
 }
 
-/// A client whose server closed the link with [`OFF`] is switched off: it says
-/// so and stops dialing until the server comes back for it.
-fn check_told_off(conn: &Connection, peer: &str, links: &Links, status: &Status) {
+/// Why the server closed a client's link. [`OFF`]: switched off, so it says so
+/// and stops dialing until the server comes back for it. [`FORGOTTEN`]: it
+/// forgets the server too, so a new invite is all either end needs.
+fn heed_goodbye(conn: &Connection, peer: &str, links: &Links, status: &Status, control: &UnboundedSender<crate::input::Control>) {
     if links.server {
         return;
     }
-    let off = matches!(conn.close_reason(), Some(quinn::ConnectionError::ApplicationClosed(c)) if c.error_code == quinn::VarInt::from_u32(OFF));
-    if off && !links.is_off(peer) {
-        info!(%peer, "turned off by {peer}");
-    }
-    if off {
+    let Some(quinn::ConnectionError::ApplicationClosed(close)) = conn.close_reason() else { return };
+    if close.error_code == quinn::VarInt::from_u32(OFF) {
+        if !links.is_off(peer) {
+            info!(%peer, "turned off by {peer}");
+        }
         links.set_off(peer, true);
         status.set_peer(peer, |p| p.mode = "off".into());
+    } else if close.error_code == quinn::VarInt::from_u32(FORGOTTEN) {
+        info!(%peer, "{peer} forgot this machine, forgetting it too");
+        let _ = control.send(crate::input::Control::Forget(peer.to_string()));
     }
 }
 
@@ -228,6 +238,7 @@ async fn dial_loop(
     status: Arc<Status>,
     to_session: UnboundedSender<(String, Msg)>,
     link_state: UnboundedSender<(String, bool)>,
+    control: UnboundedSender<crate::input::Control>,
 ) {
     let busy: Arc<Mutex<HashSet<String>>> = Arc::default();
     // Say why once, loudly: an unreachable peer is usually a firewall or a
@@ -253,6 +264,7 @@ async fn dial_loop(
             busy.lock().unwrap().insert(peer.name.clone());
             let (endpoint, links, status) = (endpoint.clone(), links.clone(), status.clone());
             let (to_session, link_state, busy, complained) = (to_session.clone(), link_state.clone(), busy.clone(), complained.clone());
+            let control = control.clone();
             tokio::spawn(async move {
                 match dial(&endpoint, &peer).await {
                     Ok(conn) => {
@@ -261,7 +273,7 @@ async fn dial_loop(
                         if let Err(e) = serve(conn.clone(), &peer.name, true, &links, &status, &to_session, &link_state).await {
                             warn!(peer = %peer.name, "link closed: {e}");
                         }
-                        check_told_off(&conn, &peer.name, &links, &status);
+                        heed_goodbye(&conn, &peer.name, &links, &status, &control);
                     }
                     Err(e) if complained.lock().unwrap().insert(peer.name.clone()) => {
                         warn!(peer = %peer.name, "cannot reach: {e}");

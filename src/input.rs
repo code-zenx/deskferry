@@ -327,7 +327,7 @@ mod tests {
             status: Arc::new(Status::at(status)),
             display: tokio::sync::mpsc::unbounded_channel().0,
             view: tokio::sync::mpsc::unbounded_channel().0,
-            config: Config { name: "here".into(), role, listen: crate::default_listen(), display: Default::default(), peers },
+            config: Config { name: "here".into(), role, listen: crate::default_listen(), forgotten: vec![], display: Default::default(), peers },
             config_path: PathBuf::new(),
             server,
         }

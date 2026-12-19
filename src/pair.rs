@@ -180,7 +180,7 @@ async fn pair(
     let addr = SocketAddr::new(conn.remote_address().ip(), request.port);
     let peer = crate::add_peer(config_path, &name, &fingerprint, addr, &crate::screens::local())?;
     links.upsert(peer.clone());
-    status.set_peer(&name, |p| p.mode = "offline".into());
+    status.add_peer(&name, "offline");
     let _ = control.send(crate::input::Control::AddPeer(peer.clone()));
     // A new device arrives on; only one is on at a time, so this switches the
     // others off through the same path as the menu.
@@ -210,6 +210,7 @@ async fn pair_with(token: &str, name: Option<String>, config_path: &Path, config
             name: name.clone().unwrap_or_else(hostname),
             role: crate::Role::Client,
             listen: crate::default_listen(),
+            forgotten: vec![],
             display: Default::default(),
             peers: vec![],
         },
@@ -448,6 +449,7 @@ mod tests {
             name: "goldengate".into(),
             role: crate::Role::Server,
             listen: "127.0.0.1:0".parse()?,
+            forgotten: vec![],
             display: Default::default(),
             peers: vec![],
         };

@@ -107,15 +107,8 @@ impl State {
         self.peers.iter().enumerate().max_by_key(|(i, p)| (rank(&self.mode_of(p), p.paused), std::cmp::Reverse(*i))).map(|(_, p)| p)
     }
 
-    pub fn peer_mut(&mut self, name: &str) -> &mut PeerState {
-        let i = match self.peers.iter().position(|p| p.name == name) {
-            Some(i) => i,
-            None => {
-                self.peers.push(PeerState::new(name));
-                self.peers.len() - 1
-            }
-        };
-        &mut self.peers[i]
+    fn peer_mut(&mut self, name: &str) -> Option<&mut PeerState> {
+        self.peers.iter_mut().find(|p| p.name == name)
     }
 
     /// Mode of the focus peer; offline with no peers at all.
@@ -374,16 +367,32 @@ impl Status {
         self.peer_screens.lock().unwrap().get(peer).cloned().unwrap_or_default()
     }
 
-    /// Change one peer, adding it (at the end) if this is the first word of it.
+    /// A configured or newly paired device gets its row (at the end). Nothing
+    /// else adds one: a link's last words arrive after its device is forgotten.
+    pub fn add_peer(&self, peer: &str, mode: &str) {
+        self.set(|s| {
+            if s.peer_mut(peer).is_none() {
+                s.peers.push(PeerState::new(peer));
+            }
+            s.peer_mut(peer).expect("just added").mode = mode.into();
+        });
+    }
+
+    /// Change one peer, if it has not been forgotten.
     pub fn set_peer(&self, peer: &str, change: impl FnOnce(&mut PeerState)) {
-        self.set(|s| change(s.peer_mut(peer)));
+        self.set(|s| {
+            if let Some(p) = s.peer_mut(peer) {
+                change(p);
+            }
+        });
     }
 
     pub fn offline(&self, peer: &str) {
         self.set(|s| {
-            let p = s.peer_mut(peer);
-            p.mode = "offline".into();
-            p.rtt_ms = None;
+            if let Some(p) = s.peer_mut(peer) {
+                p.mode = "offline".into();
+                p.rtt_ms = None;
+            }
             if s.active == peer {
                 s.flow = "local".into();
                 s.active.clear();
@@ -391,13 +400,13 @@ impl Status {
         });
     }
 
-    /// Whether this machine can capture and type at all.
     /// A forgotten device leaves the menu and the status file.
     pub fn remove_peer(&self, peer: &str) {
         self.set(|s| s.peers.retain(|p| p.name != peer));
         self.peer_screens.lock().unwrap().remove(peer);
     }
 
+    /// Whether this machine can capture and type at all.
     pub fn allowed(&self, allowed: bool) {
         self.set(|s| s.denied = !allowed);
     }
@@ -571,8 +580,8 @@ mod tests {
             s.flow = "sending".into();
             s.active = "anton".into();
         });
-        status.set_peer("anton", |p| p.mode = "local".into());
-        status.set_peer("anorak", |p| p.mode = "local".into());
+        status.add_peer("anton", "local");
+        status.add_peer("anorak", "local");
         status.offline("anton");
         let now = status.snapshot();
         assert_eq!((now.flow.as_str(), now.active.as_str()), ("local", ""));

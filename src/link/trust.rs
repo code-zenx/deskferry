@@ -78,10 +78,10 @@ pub(super) fn parse_fingerprint(text: &str) -> Result<[u8; 32]> {
 }
 
 /// Accepts exactly the certificates of the peers in the roster, in both
-/// directions: a peer proves who it is by its key, not by a CA. The one
-/// exception is a machine connecting *to* us while an invite is open: it may
-/// finish the handshake, but anything other than the pairing ALPN still drops
-/// it in `identify`.
+/// directions: a peer proves who it is by its key, not by a CA. Two machines
+/// connecting *to* us may finish the handshake without being in it: any one
+/// while an invite is open, and one this server forgot, to be told so. Anything
+/// other than the pairing ALPN still drops them in `identify`.
 struct Pinned {
     links: Arc<Links>,
     provider: Arc<rustls::crypto::CryptoProvider>,
@@ -96,7 +96,7 @@ impl std::fmt::Debug for Pinned {
 impl Pinned {
     fn check(&self, cert: &CertificateDer<'_>, incoming: bool) -> Result<(), rustls::Error> {
         let seen: [u8; 32] = Sha256::digest(cert).into();
-        if self.links.trusts(&seen) || (incoming && crate::pair::open()) {
+        if self.links.trusts(&seen) || (incoming && (crate::pair::open() || self.links.was_forgotten(&hex(&seen)))) {
             Ok(())
         } else {
             Err(rustls::Error::General(format!("unknown peer certificate {}", hex(&seen))))
@@ -285,6 +285,7 @@ pub(crate) fn loopback(dir: &Path) -> Result<(Net, Net, Peer)> {
         name: "me".into(),
         role: Role::Server,
         listen: "127.0.0.1:0".parse().unwrap(),
+        forgotten: vec![],
         display: Default::default(),
         peers: vec![Peer {
             name: "peer".into(),

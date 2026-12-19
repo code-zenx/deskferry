@@ -69,7 +69,7 @@ fn daemon(
     // run inside a LocalSet.
     tokio::task::LocalSet::new().block_on(&runtime, async move {
         let server = config.role == Role::Server;
-        let links = Arc::new(link::Links::new(config.peers.clone(), server));
+        let links = Arc::new(link::Links::new(config.peers.clone(), server).with_forgotten(&config.forgotten));
         let (to_session, from_links) = tokio::sync::mpsc::unbounded_channel();
         // Whether each peer is reachable, so the session only arms a screen
         // edge when there is a live link behind it.
@@ -149,10 +149,7 @@ async fn route_media(
 fn mark_all(status: &status::Status, config: &Config) {
     let server = config.role == Role::Server;
     for peer in &config.peers {
-        status.offline(&peer.name);
-        if server && !peer.enabled {
-            status.set_peer(&peer.name, |p| p.mode = "off".into());
-        }
+        status.add_peer(&peer.name, if server && !peer.enabled { "off" } else { "offline" });
     }
     let extending = extend_target(config).map(|p| p.name).unwrap_or_default();
     status.set(|s| s.extending = extending);
@@ -244,6 +241,7 @@ fn init(path: PathBuf, name: &str, role: &Role) -> Result<()> {
             name: name.to_string(),
             role: *role,
             listen: default_listen(),
+            forgotten: vec![],
             display: display::Settings::default(),
             peers: vec![],
         };
