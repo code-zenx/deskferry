@@ -1,203 +1,275 @@
-# <img src="docs/images/icon.png" width="32" align="absmiddle" alt=""> deskferry
+<div align="center">
 
-**[Download](#download) · [Install](#install) · [Screens](#arranging-screens) · [Contributing](#contributing)**
+<img src="docs/images/icon.png" width="88" height="88" alt="" />
+
+# DeskFerry
+
+**One keyboard and mouse for the Mac, Linux and Windows machines on your desk.**
+
+[Install](#install) · [Set up](#set-up) · [Everyday use](#everyday-use) · [Under the hood](#under-the-hood) · [Contributing](#contributing)
 
 [![Release](https://img.shields.io/github/v/release/code-zenx/deskferry)](https://github.com/code-zenx/deskferry/releases/latest)
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
-![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Hyprland-8a6ff6)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-8a6ff6)
 ![Rust](https://img.shields.io/badge/built%20with-Rust-dea584)
 
-One keyboard and mouse for your Mac and Linux box. Move the cursor off your Mac
-screen and it shows up on Linux. Copy on one, paste on the other.
+</div>
 
-Inspired by [Barrier](https://github.com/debauchee/barrier) and
-[lan-mouse](https://github.com/feschber/lan-mouse): Barrier does not work on
-Wayland, and lan-mouse has no clipboard sync, so deskferry does both.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/desk-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/desk-light.svg" />
+  <img src="docs/images/desk-dark.svg" alt="A Mac between a Windows and a Linux screen. The cursor moves off the Mac's edge onto the Linux screen, and the clipboard goes both ways. One keyboard and mouse sit in front of the Mac." />
+</picture>
 
-![How deskferry works](docs/images/how-it-works.svg)
+I work on a Mac with a Linux machine next to it, and I got tired of reaching
+for a second keyboard. Barrier, the usual answer, can't capture input on
+Hyprland, and lan-mouse didn't share the clipboard. So I built DeskFerry.
+
+Push the cursor off the edge of your Mac's screen and it carries on, on the
+next machine. Your keyboard follows it, and so does whatever you copied. It all
+runs over your own network, encrypted, with no account and no cloud.
 
 ## What it does
 
-- **Keyboard and mouse** go one way: from the Mac (server) to Linux (client).
-- **Clipboard** goes both ways: text and images.
-- **Fast**: about 2 ms on a wired network.
-- **Safe**: the link is encrypted, and only your two machines can connect.
-- Works with **macOS** and **Linux with Hyprland** (Wayland).
-
-## Requirements
-
-- A Mac with macOS 13 or newer (Apple Silicon for the download)
-- A Linux PC running Hyprland (Wayland), with `wl-clipboard` installed for images
-- Both on the same network
-
-## Download
-
-Get the latest build from [Releases](https://github.com/code-zenx/deskferry/releases/latest):
-
-- **Mac:** `DeskFerry-macos-arm64.zip`. Unzip it, move `DeskFerry.app` to Applications, then run
-  `xattr -dr com.apple.quarantine /Applications/DeskFerry.app` once so macOS lets it open.
-- **Linux:** `deskferry-linux-x86_64.tar.gz`. Unpack it into `~/.local/bin`.
-
-Then follow steps 2 to 4 below. To build it yourself instead, you need
-[Rust](https://rustup.rs).
+- **Shares your keyboard and mouse.** Move the cursor across, or tap
+  Ctrl+Option+Cmd to send them over.
+- **Shares your clipboard.** Copy text or an image on one machine, paste it on
+  another.
+- **Turns a machine into an extra screen.** A Linux (Hyprland) or Windows
+  machine can become a second monitor for the Mac.
+- **Shows a machine's screen on your Mac.** View Screen plays its picture and
+  sound in a window, and you can use the machine from there.
+- **Stays quick and private.** About 2 ms from the Mac to another machine on a
+  wired network. Only machines you have paired can connect, and nothing leaves
+  your network.
 
 ## Install
 
-![Install steps](docs/images/install-steps.svg)
+| System | What else it needs |
+| :--- | :--- |
+| **macOS** 13 or newer | Nothing. This is the machine whose keyboard and mouse you share. |
+| **Linux**, Hyprland or X11 | `wl-clipboard` to paste images on Wayland. GStreamer with VA-API for the extra screen and View Screen. |
+| **Windows**, x64 | GStreamer, only for the extra screen and View Screen. |
 
-### 1. Build
+Ready-made builds go on the
+[Releases page](https://github.com/code-zenx/deskferry/releases/latest). The
+latest one, v0.1.0, is older: it still says glide and has no Windows build.
+Until the next release, build DeskFerry yourself. You need
+[Rust](https://rustup.rs).
 
 ```sh
 git clone https://github.com/code-zenx/deskferry.git
 cd deskferry
 ```
 
-On **macOS**, build the app:
+- **Mac:** `bash contrib/bundle.sh` builds the app and puts it in Applications.
+- **Linux:** `cargo build --release`, then
+  `install -Dm755 target/release/deskferry ~/.local/bin/deskferry`. You need
+  GStreamer's development packages, and `libxtst-dev` for X11.
+- **Windows:** `cargo build --release` makes `target\release\deskferry.exe`.
 
-```sh
-bash contrib/bundle.sh        # installs /Applications/DeskFerry.app
-```
+<details><summary>Coming from glide?</summary>
 
-On **Linux**:
+DeskFerry used to be called glide. To move over:
 
-```sh
-cargo build --release
-install -Dm755 target/release/deskferry ~/.local/bin/deskferry
-```
+- Update every machine at the same time. The two versions can't talk to each
+  other.
+- Your pairings carry over. On its first run, DeskFerry moves the old `glide`
+  config folder to its new name.
+- macOS asks for its permissions again, because the app's name changed.
+- On Linux, replace `glide.service` with `contrib/deskferry.service`, and the
+  `glide` binary with `deskferry`.
 
-### 2. Create the server's config
+</details>
 
-Run this on the Mac, from the `deskferry` folder (or use
-`/Applications/DeskFerry.app/Contents/MacOS/deskferry` if you downloaded deskferry):
+## Set up
 
-```sh
-./target/release/deskferry init --name mymac --role server
-```
+The Mac is the one in charge. Every other machine pairs with it once.
 
-### 3. Pair each Linux machine
+1. **Give the Mac its identity.** In the `deskferry` folder on the Mac, run:
 
-Open DeskFerry on the Mac, click **Add Device…** in its menu, and paste the copied
-command into a terminal on the Linux machine:
+   ```sh
+   ./target/release/deskferry init --name mymac --role server
+   ```
 
-```sh
-deskferry join deskferry1+mymac+192.168.1.20:4242+<fingerprint>+<secret>
-```
+2. **Open DeskFerry** from Applications. The first time, macOS asks for these
+   permissions in System Settings → Privacy & Security:
+   - Input Monitoring
+   - Accessibility (called "Device Control and Data Access" on macOS 27)
+   - Local Network
+   - Screen Recording, for the extra screen
 
-That creates the Linux machine's config and certificate, and the Mac adds it
-on a free screen edge. No restart is needed. An invite works once and expires after ten
-minutes. `deskferry invite` on the Mac prints the same command, for when you are
-working over ssh. Pair as many machines as you like.
+   DeskFerry doesn't start at login by itself.
 
-The Mac's menu lists every device. Each device's submenu turns it **On** or
-**Off**: Off closes the connection, so nothing reaches it. The submenu also
-makes the device the **extended display** (Hyprland only), shows its screen
-and sound in a fullscreen window of its own on the Mac with **View Screen**, or
-**forgets** it, which removes the pairing on both machines (on a device that is
-offline, the next time it connects). Click the picture and the Mac's keyboard and mouse drive the
-device; leave the window (Cmd+Tab, swipe to another Space, another app) and
-they are the Mac's again while the picture keeps playing. The view ends when
-you close its window or untick View Screen. From a terminal, use
-`deskferry ctl peer on|off|forget <name>`, `deskferry ctl extend <name>|off` and
-`deskferry ctl view <name>|off`.
+3. **Pair another machine.** Click **Add Device…** in DeskFerry's menu. It
+   copies a command. Paste it into a terminal on the other machine:
+
+   ```sh
+   deskferry join deskferry1+mymac+192.168.1.20:4242+<fingerprint>+<secret>
+   ```
+
+   The invite works once and expires after ten minutes. The Mac puts the new
+   machine on a free screen edge, with no restart. Working over ssh? Run
+   `deskferry invite` on the Mac to print the same command.
+
+4. **Start DeskFerry on that machine.**
+   - **Linux:** install the service, then start it with your session:
+
+     ```sh
+     cp contrib/deskferry.service ~/.config/systemd/user/
+     systemctl --user daemon-reload
+     ```
+
+     On Hyprland, add these two lines to `hyprland.conf`:
+
+     ```
+     exec-once = systemctl --user import-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR HYPRLAND_INSTANCE_SIGNATURE
+     exec-once = systemctl --user start deskferry.service
+     ```
+
+     On Xfce or another X11 desktop, add an autostart entry that runs
+     `sh -c "systemctl --user import-environment DISPLAY XAUTHORITY && systemctl --user restart deskferry.service"`.
+   - **Windows:** run `deskferry run`.
+
+Now push the cursor off the edge of the Mac's screen. Pair as many machines as
+you like.
 
 <details><summary>Pairing by hand instead</summary>
 
-Run `deskferry init --name mybox --role client` on Linux. Then add each machine
-to the other's `~/.config/deskferry/config.toml`, using `deskferry fingerprint` from
-each:
+Run `deskferry init --name mybox --role client` on the other machine. Then add
+each machine to the other's `~/.config/deskferry/config.toml`
+(`%APPDATA%\deskferry\config.toml` on Windows). `deskferry fingerprint` prints
+each machine's fingerprint.
 
 ```toml
 [[peer]]
 name = "mybox"
 addrs = ["192.168.1.50:4242"]
-position = "top"                        # the client's side lists the opposite
+position = "top"                        # the other machine lists the opposite side
 fingerprint = "<fingerprint from the other machine>"
 ```
 
 </details>
 
-### 4. Run
+## Everyday use
 
-**Mac:** open DeskFerry from Applications. It does not start at login, so it only
-runs when you open it. The first time, allow it in
-System Settings → Privacy & Security:
+**Moving between machines.** Push the cursor off the edge. Or tap
+Ctrl+Option+Cmd on the Mac: your keyboard and mouse go across while the cursor
+stays put, and the same keys bring them back. If the other machine stops
+answering, Ctrl+Shift+Option+Cmd takes them back at once.
 
-- Input Monitoring
-- Accessibility (called "Device Control and Data Access" on macOS 27)
-- Local Network
+**The menu.** DeskFerry's menu bar icon lists every paired machine. Each one
+has a submenu where you can:
+- turn it on or off (off closes the connection)
+- make it the extra screen
+- open View Screen
+- forget it, which removes the pairing on both sides
 
-**Linux:** start it with your session. Copy the service file:
+**View Screen.** Click the picture to drive that machine with the Mac's
+keyboard and mouse. Switch away (Cmd+Tab, another Space) and they're the Mac's
+again, while the picture keeps playing.
 
-```sh
-cp contrib/deskferry.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-```
+**Arranging screens.** Choose **Arrange Screens…** in the menu and drag the
+screens into place. The other machine is updated for you. In the config file
+this is `position`: the edge of your screen the other machine sits on (`left`,
+`right`, `top` or `bottom`). Each side lists the opposite edge. With more than
+one display, `display = 1` (or 2, 3…) picks the display that owns the edge.
 
-Add these two lines to `hyprland.conf`:
+**Status bars.** The menu bar icon shows what's going on. On Linux,
+`deskferry status` prints the same thing: `● 1.8ms`, `→ mymac` or
+`✕ offline`. See [contrib/waybar-deskferry.md](contrib/waybar-deskferry.md)
+for waybar, or `contrib/deskferry-genmon.sh` for Xfce.
 
-```
-exec-once = systemctl --user import-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR HYPRLAND_INSTANCE_SIGNATURE
-exec-once = systemctl --user start deskferry.service
-```
+### Command line
 
-On Xfce or another X11 desktop, add an autostart entry whose command is
-`sh -c "systemctl --user import-environment DISPLAY XAUTHORITY && systemctl --user restart deskferry.service"`.
-Building for X11 needs `libxtst-dev` (and GStreamer's dev packages, as on Wayland). To show the
-deskferry badge in Xfce's top bar, follow the steps at the top of `contrib/deskferry-genmon.sh`.
+`deskferry` is also the command line, on every system.
 
-That's it. Push the cursor off the edge and it moves to the other machine.
+| Command | What it does |
+| :--- | :--- |
+| `deskferry init --name <name> --role server\|client` | Create the config and this machine's certificate |
+| `deskferry invite` | On the Mac: print a one-time `deskferry join …` command |
+| `deskferry join <token>` | Pair this machine with the Mac |
+| `deskferry run` | Run without the menu bar |
+| `deskferry status [--json] [--watch]` | Say what it's doing. `--json` is the shape waybar expects |
+| `deskferry ctl pause\|resume\|release` | Steer the running app |
+| `deskferry ctl peer on\|off\|forget <name>` | Turn a machine on or off, or forget it |
+| `deskferry ctl extend <name>\|off` | Make a machine the extra screen |
+| `deskferry ctl view <name>\|off` | Show a machine's screen on the Mac |
+| `deskferry fingerprint` | Print this machine's certificate fingerprint |
 
-No mouse needed: on a Mac server, press and let go of Ctrl+Option+Cmd to send the keyboard and
-mouse across while the cursor stays put. Press the same keys to bring them back. If the other
-machine stops answering, Ctrl+Shift+Option+Cmd takes them back at once.
+## When something's off
 
-## Arranging screens
+- **macOS asks for permissions after every rebuild.** macOS forgets them when
+  the app's signature changes. Sign it with a certificate, even a self-signed
+  one, and `contrib/bundle.sh` will use it. The top of that file explains how.
+- **A downloaded Mac app won't open.** Run
+  `xattr -dr com.apple.quarantine /Applications/DeskFerry.app` once.
+- **Images don't paste on Linux.** Another program reading the clipboard can
+  cancel the paste. Look for stray `wl-paste --watch` processes.
+- **Don't run lan-mouse at the same time.** It uses the same port and screen
+  edges.
 
-![Screen layout](docs/images/screen-layout.svg)
+## What it can't do yet
 
-`position` says which edge of your screen the other machine is on:
-`left`, `right`, `top` or `bottom`. The two machines must use opposite sides.
+- One machine drives the rest. The others can't drive each other, and the menu
+  bar app, the extra screen and View Screen need the driving machine to be a Mac.
+- The cursor doesn't land at the matching spot on the other screen.
+- Cmd and Super aren't swapped between Mac and Linux.
+- It doesn't find the Mac on its own. A machine reaches the Mac through the
+  address in its invite.
 
-If you have more than one display, add `display = 1` (or 2, 3…) to pick which
-display owns the edge.
+## Under the hood
 
-On the Mac you can also drag the screens into place: open the menu bar icon and
-choose **Arrange Screens…**. The other machine is updated for you.
+For the curious, and for anyone who wants to help.
 
-**Cursor stuck?** Hold `Ctrl + Shift + Alt + Cmd` together to get it back.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/arch-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/arch-light.svg" />
+  <img src="docs/images/arch-dark.svg" alt="DeskFerry on the Mac and on other machines, joined over the local network by QUIC: an input link both ways, an extended display connection from the Mac, and a View Screen connection to the Mac." />
+</picture>
 
-## Check what it is doing
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/stack-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/stack-light.svg" />
+  <img src="docs/images/stack-dark.svg" alt="What macOS, Linux and Windows each use for input, clipboard, screen, video and sound, above the Rust core they share." />
+</picture>
 
-On Linux:
+- **One codebase, a thin layer per system.** The protocol, the connections, the
+  input and clipboard logic, and the rules for the extra screen and View Screen
+  are written once, in Rust. They reach the operating system only through the
+  `Platform` trait, and through the `VideoClient` traits for video. macOS,
+  Linux and Windows each implement those once, in their own folder, and a build
+  compiles only its own.
+- **One link, split into lanes.** DeskFerry speaks QUIC. Pointer moves and pings
+  go as datagrams, which are never resent, because a late mouse move is
+  useless. Keys go on one reliable stream. Every clipboard item gets a stream
+  of its own, so a big screenshot never holds up a key press. Video runs on a
+  separate connection, so it can't queue in front of your typing.
+- **No one in the middle.** Each machine makes its own certificate, and pairing
+  swaps their fingerprints through a one-time invite. There's no account,
+  server or certificate authority to trust.
+- **Video that stays live.** The Mac hands each frame of its virtual screen
+  straight to the hardware HEVC encoder, set up for real time. Between the
+  encoder and the network sits a slot that holds one frame. When the network
+  falls behind, frames are dropped rather than queued, so lag can't pile up.
+  The bitrate follows the network: it drops when round trips grow or frames go
+  missing, and climbs back once things settle. The other machine decodes on its
+  GPU (VA-API or Direct3D 11) and shows each frame as soon as it lands.
+- **Native where it can be.** The Mac side uses Apple's own frameworks and no
+  extra libraries. Linux and Windows use GStreamer for video and sound. Windows
+  loads it only when needed, so DeskFerry runs without it, just without the
+  video features.
+- **Small.** Release builds use LTO, strip their symbols and abort on panic.
 
-```sh
-deskferry status            # ● 1.8ms  or  → mymac  or  ✕ offline
-deskferry status --json     # for waybar
-```
-
-On the Mac, the menu bar icon shows the same thing. For a waybar module, see
-[contrib/waybar-deskferry.md](contrib/waybar-deskferry.md).
-
-## Tips
-
-- **macOS keeps asking for permissions after every rebuild?** macOS forgets
-  permissions when the app's signature changes. Sign it with a certificate,
-  even a self-signed one, and `contrib/bundle.sh` will use it. See the notes at
-  the top of that file.
-- **Images do not paste on Linux?** Another program reading the clipboard can
-  cancel it. Check for stray `wl-paste --watch` processes.
-- **Don't run lan-mouse at the same time.** It uses the same port and screen edges.
-
-## Limits
-
-- Two machines only: one Mac and one Linux PC.
-- The cursor does not land at the same spot on the other screen.
-- Cmd and Super keys are not swapped.
-- You type the other machine's IP by hand.
+  | Release binary (2026-12-19) | Size |
+  | :--- | ---: |
+  | macOS, arm64 | 3.8 MiB |
+  | Linux, arm64 | 6.6 MiB |
 
 ## Contributing
 
-![How to contribute](docs/images/contributing.svg)
+Bug reports and pull requests are welcome. This is a home project, so small,
+focused changes are the easiest to review.
 
 1. Fork the repo on GitHub and clone your fork.
 2. Make a branch: `git checkout -b my-change`
@@ -209,45 +281,44 @@ On the Mac, the menu bar icon shows the same thing. For a waybar module, see
    cargo clippy --all-targets
    ```
 
-   Where the code lives:
-
-   - `src/` outside `platform/`: the same on every system: the protocol,
-     the link, the input session, the clipboard watcher, and the rules of the
-     extended display and View Screen.
-   - `src/platform/mod.rs`: the `Platform` trait, everything the rest asks of
-     the operating system. `src/platform/video.rs`: the `VideoClient` traits,
-     what Linux and Windows provide to show an extended display and share
-     their screen.
-   - `src/platform/{macos,linux,windows}/`: one implementation per system.
-     `unix.rs` holds what macOS and Linux share.
-
-   A build only compiles its own system's folder. Code that only some
-   systems run is marked by role, not by system: `app` (the menu bar app),
-   `video_host` and `video_client`, set in `build.rs`.
-
-4. Commit with a short, simple message, for example `Fix cursor stuck at screen edge`.
+4. Commit with a short, plain message, like `Fix cursor stuck at screen edge`.
 5. Push and open a pull request. Say what you changed and why.
+
+**Where things live:**
+
+| Path | What's there |
+| :--- | :--- |
+| `src/` outside `platform/` | The core, the same on every system: protocol, connections, input session, clipboard sync, the rules for the extra screen and View Screen |
+| `src/platform/mod.rs` | The `Platform` trait: everything the core asks of the operating system |
+| `src/platform/video.rs` | The `VideoClient` traits: what Linux and Windows provide for the extra screen and View Screen |
+| `src/platform/{macos,linux,windows}/` | One implementation per system. `unix.rs` holds what macOS and Linux share |
+| `src/display/rate.rs` | How the video bitrate follows the network |
+| `vendor/input-capture/` | lan-mouse's input capture, with the changes listed in `DESKFERRY-CHANGES.md` |
+
+Code that only some systems run is marked by role, not by system: `app` (the
+menu bar app), `video_host` and `video_client`, set in `build.rs`.
 
 Good first things to work on:
 
-- Land the cursor at the same spot on the other screen
-- Swap Cmd and Super keys between macOS and Linux
-- Find the other machine on the network without typing its IP
+- Land the cursor at the matching spot on the other screen
+- Swap Cmd and Super between Mac and Linux
+- Find the Mac on the network without an invite
 
-The diagrams are in `docs/images`. Open a `.excalidraw` file at
-[excalidraw.com](https://excalidraw.com), edit it, and export it as SVG with the
-same name.
+**Pictures:** every picture in this README is drawn by
+`python3 contrib/make-diagrams.py`, in a dark and a light version. Change its
+data and run it again.
 
-## Credits
+## Thanks
 
-- [Barrier](https://github.com/debauchee/barrier) for the idea of a server and a client.
-- [lan-mouse](https://github.com/feschber/lan-mouse) for the input capture and
-  emulation code deskferry is built on.
-- [TailRemote](https://github.com/LewisOrton/tailremote) by Lewis Orton for
-  the video ideas deskferry borrows, written anew in Rust: turning the
-  encoder's bitrate down when the network fills instead of dropping frames,
-  spacing out keyframe requests, and falling back when the Mac encoder
-  refuses low-latency mode.
+- [Barrier](https://github.com/debauchee/barrier), for the idea of one machine
+  driving the others.
+- [lan-mouse](https://github.com/feschber/lan-mouse), for the input capture and
+  emulation code DeskFerry is built on.
+- [TailRemote](https://github.com/LewisOrton/tailremote) by Lewis Orton, for
+  the video ideas DeskFerry borrows, rewritten in Rust: lowering the bitrate
+  when the network fills up, so fewer frames are dropped, spacing out keyframe
+  requests, and falling back when the Mac's encoder refuses low-latency mode.
+  Its README also showed how to explain a project like this.
 
 ## License
 
